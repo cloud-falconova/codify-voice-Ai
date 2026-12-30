@@ -8,6 +8,7 @@ invitation tokens, API keys) carry 256 bits of randomness and are stored only as
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 import time
 import uuid
@@ -84,6 +85,14 @@ class TokenSigner:
             return AccessClaims(uuid.UUID(c["sub"]), uuid.UUID(c["sid"]), uuid.UUID(c["org"]), int(c["exp"]))
         except (KeyError, ValueError, TypeError) as exc:
             raise InvalidTokenError("malformed claims") from exc
+
+    def subkeys(self, label: str) -> Keyring:
+        """Purpose-bound keys derived from the signing keys (HMAC-SHA256 of the label), with the same
+        key ids and order, so other signed artefacts rotate together with the auth keys."""
+        return Keyring(
+            {kid: hmac.new(k, label.encode(), hashlib.sha256).digest() for kid, k in self._ring.keys.items()},
+            self._ring.order,
+        )
 
     def mfa_challenge(self, *, user_id: uuid.UUID, ttl: int = 300) -> str:
         return self._sign("mfa_challenge", {"sub": str(user_id)}, ttl)

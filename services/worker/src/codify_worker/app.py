@@ -26,6 +26,7 @@ from codify_core.db.engine import global_transaction, runtime_engine
 from codify_core.identity import account
 from codify_core.identity.email import render
 from codify_core.identity.service import Identity
+from codify_core.knowledge import documents as _knowledge  # noqa: F401 - registers the knowledge.index handler
 from codify_core.observability.logging import configure
 from codify_core.outbox import diagnostics, processing, store
 from codify_core.security.ratelimit import RateLimiter, limiter_secret
