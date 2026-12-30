@@ -6,11 +6,11 @@ Inputs: `Codify_Voice_Kiro_Final_Prompt.txt` (master spec), `Outpero_Annotated_A
 
 ## 1. Starting point
 
-`main` today is a working single-process Node 24 app (≈19k lines of TypeScript, SQLite, server-rendered UI, 81 automated tests: 23 unit, 52 integration, 7 security, 2 browser E2E). It covers P0 and most of P2 in simulation. Its value for the migration is:
+`main` today is a working single-process Node 24 app (≈19k lines of TypeScript, SQLite, server-rendered UI, 84 automated tests: 23 unit, 52 integration, 7 security, 2 browser E2E). It covers P0 and most of P2 in simulation. Its value for the migration is:
 
 - **Behavioural reference.** The domain rules (publish validation, preview tokens, exactly-once charging, eligibility, tool policy, webhook delivery) are tested and are the acceptance oracle for the new services.
 - **Schema reference.** `migrations/001–003` define 61 tables with tenant-aware composite keys; they map almost 1:1 to SQLAlchemy models.
-- **Test reference.** The 81 tests become a parity checklist, ported to pytest / Playwright.
+- **Test reference.** The 84 tests become a parity checklist, ported to pytest / Playwright.
 
 It is not kept as a runtime dependency. It is retired screen by screen (strangler pattern) once each replacement passes parity tests.
 
@@ -95,14 +95,35 @@ Dependency rule (enforced by import-linter in CI): `core.domain` → `core.ports
 | 0007 | Provider adapters expose an explicit `ProviderState` (`simulated`, `unconfigured`, `configured_unverified`, `verified`, `revoked`) | Spec: never claim a provider is connected without evidence                                                     | None                                                                                                      |
 | 0008 | Locked dependencies: `uv.lock` (Python), `pnpm-lock.yaml` (web); lockfiles generated in CI                                         | The build environment has no registry access; see §8                                                           | Process deviation, documented                                                                             |
 
-## 4. Tenancy and authorization
+## 4. Tenancy and authorization (fail closed)
 
-- Every tenant table has `org_id UUID NOT NULL`, composite `(org_id, id)` unique keys and composite foreign keys (as today).
-- Postgres RLS: `CREATE POLICY tenant_isolation USING (org_id = current_setting('app.org_id')::uuid)`. The API opens each request transaction with `SET LOCAL app.org_id`, `app.user_id`, `app.role`. The application DB role has no `BYPASSRLS`; migrations run as a separate owner role.
-- Workers and the media service never run without a tenant context: each task payload carries `org_id`, and the task opens a tenant session before touching data. A lint rule rejects repository calls outside a tenant session.
-- RBAC: permission → minimum role table (owner > admin > operator > viewer), checked in the domain layer, not only in routers. API keys carry scopes that map to the lowest sufficient role, capped by the creator's current role (as today).
-- Object storage keys are prefixed `org/{org_id}/…`; signed URLs are generated only after an authorization check and expire in ≤ 5 minutes.
-- Cross-tenant ids return the same 404 as missing ids.
+**Database roles.** Three roles, created by the bootstrap migration and never shared:
+
+| Role           | Attributes                                                       | Used by                                                        | Can do                                                                                               |
+| -------------- | ---------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `codify_owner` | owns schema, `NOLOGIN` in prod                                   | Alembic only (via `SET ROLE` from a deploy-time login)         | DDL, policies                                                                                        |
+| `codify_app`   | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE`, not table owner    | API, workers, media-facing internal API                        | DML on tenant tables **only through RLS**                                                            |
+| `codify_ops`   | `LOGIN NOBYPASSRLS`, separate credentials, MFA-gated access path | audited operator tooling (support, DLQ repair, reconciliation) | read-only cross-tenant views + specific `SECURITY DEFINER` functions; every call writes an audit row |
+
+**Policies.** Every tenant table has `ENABLE ROW LEVEL SECURITY` **and** `FORCE ROW LEVEL SECURITY`, with one policy for `SELECT/UPDATE/DELETE` (`USING`) and `INSERT/UPDATE` (`WITH CHECK`) on `org_id = current_setting('app.org_id', true)::uuid`. The `true` (missing-ok) form returns `NULL` when unset, so an unset context matches **no rows** and every insert fails the check: the system fails closed. Global tables (users, rate versions, voice profiles) carry no tenant data and are listed explicitly in a CI-checked allow-list; a migration test fails if any table with an `org_id` column lacks both flags and a policy.
+
+**Tenant context.** Set only from authenticated claims:
+
+- API: the access token is verified, membership is re-read, then the request transaction runs `SELECT set_config('app.org_id', $org, true)` (transaction-local, equivalent to `SET LOCAL`), plus `app.user_id` and `app.role`. No code path sets it from request parameters.
+- Workers: tasks carry `org_id` in the payload; the task wrapper opens a transaction and sets the same transaction-local settings before invoking the use case. Tasks without `org_id` may only touch global tables and are allow-listed by name.
+- Media: the media worker never connects to Postgres; it calls the internal API with a session-scoped token whose claims define the tenant.
+- Pooling: SQLAlchemy uses transaction-scoped settings only (never session `SET`), and a pool `reset` hook runs `RESET ALL` on checkin as a second guard. PgBouncer, if used, runs in transaction mode, which is compatible with transaction-local settings.
+
+**Required tests (Phase 2 exit):**
+
+1. As `codify_app`, a `SELECT` with no tenant context returns 0 rows on every tenant table; an `INSERT` raises.
+2. With context A, rows of tenant B are invisible to `SELECT`, `UPDATE … WHERE id = B.id` affects 0 rows, `INSERT` with `org_id = B` raises.
+3. The table owner path is not used at runtime: a test asserts the runtime connection's `current_user` is `codify_app`, `rolbypassrls = false`, and owns no tables.
+4. Pool reuse: 200 interleaved requests for tenants A and B on a pool of 2 connections never observe the other tenant's rows; a transaction that raises mid-way leaves no context on the returned connection.
+5. Workers: a task executed with tenant A's payload cannot read tenant B; a task with no `org_id` is rejected unless allow-listed.
+6. Ops role: cross-tenant reads only through the audited functions; each call leaves an audit row.
+
+RBAC: permission → minimum role table (owner > admin > operator > viewer), checked in the domain layer, not only in routers. API keys carry scopes that map to the lowest sufficient role, capped by the creator's current role (as today). Object storage keys are prefixed `org/{org_id}/…`; signed URLs are generated only after an authorization check and expire in ≤ 5 minutes; the storage credentials used by the API are restricted to the bucket, and a test asserts a key for tenant A cannot be signed in tenant B's context. Cross-tenant ids return the same 404 as missing ids.
 
 ## 5. Data model
 
@@ -114,12 +135,26 @@ Ported from `migrations/001–003` into SQLAlchemy 2.0 typed models and an Alemb
 - Append-only enforcement (ledger, agent versions, deployments, audit) via triggers, as today.
 - Money stays integer paise; timestamps `timestamptz` in UTC; phone numbers E.164.
 
-## 6. Background jobs (Celery)
+## 6. Background jobs (Celery) with a durable outbox
 
-- Producers write an `outbox_events` row inside the business transaction. A relay task (beat, every 1 s) publishes to Celery with the outbox id as task id; tasks are idempotent on that id.
-- Queues: `dispatch` (call jobs, campaigns), `delivery` (webhooks), `ingest` (knowledge, imports), `maintenance` (sweepers, retention, reconciliation). Separate worker pools so bulk campaigns cannot starve instant calls or webhooks.
-- `acks_late`, `task_reject_on_worker_lost`, bounded retries with exponential backoff, dead-letter table with operator requeue (exists today, ported).
-- Leases for channel capacity live in Postgres (authoritative); Redis is used only for rate limiting and ephemeral coordination.
+Redis accepting a message is **not** completion. The durable record of work, its attempts and its side-effect evidence lives in Postgres.
+
+**Tables.**
+
+- `outbox_events(id, org_id, kind, payload, status, attempts, available_at, published_at, completed_at, last_error)` with `status ∈ {pending, published, completed, failed, dead}`.
+- `task_executions(outbox_id, attempt, worker_id, started_at, finished_at, result, error)` — one row per attempt.
+- `side_effects(idempotency_key UNIQUE, org_id, provider, request_hash, state, provider_ref, evidence, created_at, reconciled_at)` with `state ∈ {intended, sent, confirmed, failed, unknown}`.
+
+**Lifecycle.**
+
+1. The business transaction writes domain rows and an `outbox_events` row (`pending`) atomically.
+2. The relay (Celery beat, 1 s) selects due `pending` rows `FOR UPDATE SKIP LOCKED`, publishes with `task_id = outbox_id`, and marks them `published` with `published_at`. A publish failure leaves the row `pending`.
+3. A **re-publisher** sweeps rows stuck in `published` longer than the queue's visibility window and re-publishes them. Lost broker messages are therefore recovered from Postgres.
+4. The task loads the row, refuses work if it is already `completed`, records a `task_executions` attempt, runs the use case, and in the **same transaction as its domain effects** marks the row `completed`. The Celery ack happens after commit (`acks_late`), so a crash before commit causes redelivery, and the `completed` check makes redelivery a no-op.
+5. External side effects (dial, booking, payment, outbound webhook) follow intent → send → confirm: the `side_effects` row is written as `intended` before the provider call, with a stable idempotency key sent to the provider. A timeout or crash leaves it `intended`/`sent`/`unknown`; the reconciler queries the provider (or fake) by idempotency key before any retry and records the outcome. A side effect in `unknown` is never auto-retried; it is surfaced for operator review (this is today's legacy behaviour for dialing, made general).
+6. Exhausted retries move the row to `dead` with the last error; operators requeue through an audited action.
+
+**Required tests (Phase 1 harness, Phase 4/5 use cases):** broker unavailable at publish time (row stays pending, later delivered); broker loses a published message (Redis flushed → re-publisher delivers); worker killed mid-task before commit (redelivery completes exactly once); worker killed after commit before ack (redelivery is a no-op); the same task delivered twice concurrently (one completes, one no-ops, verified by row counts); provider timeout with the side effect actually performed (reconciler confirms, no second call); provider timeout without the side effect (state `unknown`, no automatic retry). Queues stay split (`dispatch`, `delivery`, `ingest`, `maintenance`) with separate worker pools.
 
 ## 7. Real-time media (LiveKit)
 
@@ -133,7 +168,16 @@ The media service never holds tenant-wide credentials and never queries the data
 
 The development sandbox used to produce this code has **no access to npm, PyPI or Docker**, and official vendor docs (LiveKit, Celery, ElevenLabs, OpenAI) return HTTP 403 from it. GitHub Actions runners do have internet access, and their logs are readable from the sandbox.
 
-Proposed loop: code is written here, then **every phase is verified in CI** (install, lockfile generation, lint, type check, tests, container builds, security scans). A `deps` workflow generates `uv.lock` / `pnpm-lock.yaml` and commits them back to the PR branch, so locks are reproducible and reviewed. Nothing is reported as passing unless the CI run for that exact commit passed.
+Approved loop (temporary fallback until an equipped environment is available): code is written here and **every phase is verified in CI** on the exact commit. Nothing is reported as passing unless that commit's run passed.
+
+**Lockfiles without a write token.** CI never pushes to branches. The `lock` job resolves dependencies with a read-only token and, when a lockfile is missing or stale, prints it (gzip + base64, with its SHA-256) to the job log and fails. The author decodes it locally, reviews the diff (new packages, version jumps, sources), and commits it to the **PR branch only**. Every other job installs strictly from the committed lock (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts` with an explicit allow-list for build scripts), so an unreviewed lock cannot be used.
+
+**CI supply-chain controls.**
+
+- Third-party actions pinned to full commit SHAs (tag kept as a comment); binaries such as gitleaks and Trivy downloaded by exact version and verified against published SHA-256 checksums.
+- Workflow-level `permissions: {}`; each job requests the minimum (`contents: read`; `security-events: write` only for CodeQL upload).
+- Only `pull_request` and `push` triggers; no `pull_request_target`, no secrets exposed to PR jobs, `persist-credentials: false` on checkout.
+- Required checks on `main`: legacy tests, Python lint/type/test, web lint/type/test/build, migrations, compose health, secret scan, dependency audit, image scan, CodeQL.
 
 Consequence: iteration is slower (minutes per round trip) and visual review of new screens relies on Playwright screenshots uploaded as CI artifacts.
 
@@ -144,3 +188,22 @@ Argon2id passwords; TOTP MFA with hashed recovery codes; refresh-token rotation 
 ## 10. Observability and operations
 
 OpenTelemetry traces across web → API → worker → media (trace id propagated through Celery headers and LiveKit metadata); structured JSON logs with redaction; Prometheus metrics (request latency, queue age, task failures, webhook health, turn latency p50/p95, ledger reconciliation drift); `/healthz` (liveness) and `/readyz` (DB, Redis, migrations at head) per service; runbooks for backup/restore (pg_dump + WAL archiving, restore drill), incident response, charge reconciliation and key rotation.
+
+## 11. Data migration from the legacy SQLite app
+
+**Decision: clean, synthetic-only cut-over.** Every existing legacy deployment is a simulation build holding only synthetic data (demo credit, fake numbers, simulated calls); no customer has used it. The new system therefore starts from an empty Postgres database plus a synthetic seed, and no SQLite data is migrated.
+
+Safeguards:
+
+- The cut-over runbook requires the operator to confirm the legacy database contains no non-synthetic data (`legacy/scripts/audit-synthetic.ts` checks that every org was created by seed or test and every phone number is in the simulator range); if the check fails, the cut-over stops.
+- If a deployment is ever found to hold real data, a one-way importer becomes a blocking task with these acceptance tests: per-org ledger totals and entry counts match before and after; audit events keep their original timestamps and actors and are marked `imported`; agent versions keep their hashes; secrets are re-encrypted under the new vault and the old key destroyed; a dry run on a copy precedes the real run; rollback is "keep the legacy app serving until reconciliation passes".
+
+## 12. Operational security acceptance (validated in later phases)
+
+| Area              | Test                                                                                                                                                                                            | Phase                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Backup/restore    | Nightly `pg_dump` + WAL archive; CI drill restores into a fresh cluster, re-applies RLS roles, checks ledger totals, row counts and that tenant isolation tests still pass on the restored copy | 1 (harness), 6 (full) |
+| Tenant boundaries | Cross-tenant route matrix + RLS tests above                                                                                                                                                     | 2                     |
+| Secrets rotation  | Rotating the vault key re-wraps data keys without downtime; old key rejected after the grace window; webhook/source/API-key rotation invalidates the old secret immediately                     | 2, 5                  |
+| MFA replay        | A TOTP code is accepted once per time-step per user (last-used step stored); recovery codes are single use; failed attempts rate-limited and audited                                            | 2                     |
+| Account recovery  | Reset tokens single-use, 30 min TTL, revoke all sessions and refresh families; MFA still required after reset unless a recovery code is used; no enumeration via timing or response             | 2                     |

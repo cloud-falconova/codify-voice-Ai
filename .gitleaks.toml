@@ -1,0 +1,9 @@
+title = "codify-voice"
+[extend]
+useDefault = true
+
+# Synthetic test fixtures that look like secrets by design (no real credentials).
+[allowlist]
+description = "Synthetic test values"
+regexes = ['''sk_test_SUPERSECRET123''', '''sk_test_abcdefgh12345''']
+paths = ['''docs/screenshots/''']

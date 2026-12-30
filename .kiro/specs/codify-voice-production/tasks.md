@@ -8,7 +8,8 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 
 - [x] Read master spec, audit and current repository
 - [x] Target architecture, ADRs, threat model, phased plan
-- [ ] Review and agreement on the plan and on the CI-verified build loop
+- [x] Review findings addressed: test count (84), fail-closed RLS, durable outbox, CI supply chain, SQLite migration decision, operational security acceptance
+- [x] CI-only build loop approved as a temporary fallback
 
 ## Phase 1 — Foundation and tooling
 
@@ -17,9 +18,12 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 - Python: uv workspace, Ruff (lint + format), mypy `--strict`, pytest, import-linter contracts. Web: pnpm, Next.js 15, TS strict, ESLint, Prettier, Playwright, axe-core.
 - `deps` workflow that generates and commits `uv.lock` and `pnpm-lock.yaml`.
 - Docker: multi-stage images per service (non-root, pinned base digests); `docker compose` with Postgres 16, Redis 7, MinIO, LiveKit dev server, Mailpit.
-- CI: lint, type check, unit, Alembic up/down on a real Postgres, container build, gitleaks (secret scan), pip-audit + `pnpm audit` + Trivy image scan, CodeQL.
+- CI: lint, type check, unit, Alembic up/down on a real Postgres, container build, gitleaks (secret scan), pip-audit + `pnpm audit` + Trivy image scan, CodeQL. Actions pinned to SHAs, `permissions: {}` by default, no write tokens, lockfiles printed for review instead of pushed.
+- Outbox test harness: Postgres + Redis + a real Celery worker in CI, with broker-loss, worker-kill and duplicate-delivery tests on a no-op task.
+- Backup/restore harness: dump → restore into a fresh database → row-count check.
+- Branch protection on `main`: PRs required, required status checks, admins included, no force pushes or deletions.
 - Health/readiness endpoints in every service; OpenTelemetry + JSON logging wiring.
-- **Exit:** `docker compose up` starts every service healthy in CI; all scanners run; an empty Alembic baseline applies and rolls back.
+- **Exit:** `docker compose up` starts every service healthy in CI; all scanners pass; the Alembic baseline (roles + tables, no tenant data) applies and rolls back; outbox and backup harness tests pass.
 
 ## Phase 2 — Identity, tenancy and security core
 
@@ -29,7 +33,7 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 - RBAC permission table; API keys (hashed, scoped, expiring) and request log; idempotency-key middleware; error envelope with request ids; SSRF-safe egress client; secret vault port (local AES-GCM in dev, KMS/Vault adapter interface).
 - Web: login, signup, recovery, MFA enrolment/challenge, onboarding, app shell (rail, top bar, command search) with the ivory/charcoal/orange token system ported from `src/theme/tokens.ts`.
 - **Parity:** legacy `http.test.ts` auth/isolation/CSRF/logout/reset cases; `security.test.ts`.
-- **Exit:** cross-tenant matrix test (every route × foreign id → 404) passes; RLS test proves a repository query without org filter still returns zero foreign rows.
+- **Exit:** cross-tenant matrix test (every route × foreign id → 404) passes; the six RLS/pool/worker/ops tests in design §4 pass under `codify_app`; MFA replay, account recovery and secret-rotation tests in design §12 pass.
 
 ## Phase 3 — Agents, knowledge and rehearsal
 
@@ -70,6 +74,10 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 - Telephony carrier via LiveKit SIP; ASR/TTS provider (e.g. ElevenLabs or equivalent) and LLM provider; Google Calendar; WhatsApp BSP; payment gateway.
 - Each adapter moves `unconfigured → configured_unverified → verified` only after a real test request with evidence recorded. No live call without an approved test number and launch sign-off.
 - Pilot: measured latency, Telugu/English quality review by native speakers, cost reconciliation against provider statements.
+
+## Data cut-over
+
+- Clean synthetic-only cut-over (design §11). The importer is only built if a non-synthetic legacy database is found.
 
 ## Cross-cutting acceptance (all phases)
 
