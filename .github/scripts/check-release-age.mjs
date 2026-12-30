@@ -40,7 +40,8 @@ const byName = new Map();
 for (const e of entries) byName.set(e.name, [...(byName.get(e.name) ?? []), e.version]);
 
 async function publishTimes(name) {
-  const url = `https://registry.npmjs.org/${name.replace('/', '%2f')}`;
+  if (!/^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i.test(name)) throw new Error(`invalid package name: ${name}`);
+  const url = `https://registry.npmjs.org/${encodeURIComponent(name)}`;
   for (let attempt = 1; ; attempt++) {
     try {
       const res = await fetch(url, { headers: { accept: 'application/json' } });
