@@ -65,11 +65,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Third-party actions must be pinned to full SHAs; no privileged triggers
-        run: |
-          set -euo pipefail
-          bad=$(grep -rhoE 'uses:\s*[^ ]+' .github/workflows | grep -vE '@[0-9a-f]{40}$' | grep -v 'uses: ./' || true)
-          if [ -n "$bad" ]; then echo "Unpinned actions:"; echo "$bad"; exit 1; fi
-          if grep -rqE 'pull_request_target|workflow_run' .github/workflows; then echo "Privileged triggers are not allowed"; exit 1; fi
-          if grep -rqE 'permissions:\s*write-all' .github/workflows; then echo "write-all is not allowed"; exit 1; fi
-          echo "ok"
+      - name: Actions pinned to SHAs; no privileged triggers or write-all
+        run: .github/scripts/check-workflows.sh
