@@ -1,0 +1,12 @@
+[project]
+name = "codify-api"
+version = "0.2.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["codify-core", "fastapi>=0.170,<0.171", "uvicorn[standard]>=0.58,<0.59", "httpx>=0.29,<0.30"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/codify_api"]

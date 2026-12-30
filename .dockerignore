@@ -1,0 +1,10 @@
+.git
+legacy
+**/node_modules
+**/.next
+**/__pycache__
+**/.venv
+.env
+docs/screenshots
+apps/web/test-results
+apps/web/playwright-report
