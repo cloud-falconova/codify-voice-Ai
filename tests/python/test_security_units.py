@@ -254,3 +254,79 @@ def test_preference_migration_and_validation() -> None:
     assert migrate("dashboard", {"schema": 1, "items": [{"id": "BAD ID"}]}) == {"schema": 1, "items": []}
     assert migrate("shell", {"sidebar": "collapsed"}) == {"sidebar": "collapsed"}
     assert migrate("shell", {"sidebar": 5}) == {"sidebar": "expanded"}
+
+
+def test_email_templates_are_plain_text_and_bounded() -> None:
+    from codify_core.identity.email import render
+
+    reset = render("password_reset", {"url": "https://app.test/reset-password?token=t"})
+    assert "expires in 30 minutes" in reset.body and "https://app.test/reset-password?token=t" in reset.body
+    existing = render("signup_existing", {"url": "https://app.test/login"})
+    assert existing.subject.startswith("Someone tried") and "https://app.test/login" in existing.body
+    invite = render("invitation", {"org_name": "Acme\nInjected: header", "role": "viewer", "url": "u"})
+    assert "\n" not in invite.subject and "Acme Injected: header" in invite.subject
+    long = render("invitation", {"org_name": "x" * 500, "role": "admin", "url": "u"})
+    assert len(long.subject) < 200
+    with pytest.raises(ValueError, match="unknown template"):
+        render("nope", {})
+
+
+def test_vault_rejects_malformed_and_unknown_keys() -> None:
+    v = Vault(_ring("k1"))
+    for bad in ("", "v1.k1.only-three", "v2.k1.a.b", "v1.k1.!!!.###"):
+        with pytest.raises(VaultError):
+            v.open(bad, aad="a")
+    blob = v.seal(b"x", aad="a")
+    with pytest.raises(VaultError):
+        Vault(_ring("k9")).open(blob, aad="a")
+    assert Vault.kid_of("not-a-blob") == ""
+    assert v.rewrap(blob) == blob  # already under the active key
+    with pytest.raises(VaultError):
+        Vault(_ring("k1"), active="k2")
+
+
+def test_egress_dns_failures_ports_and_response_limits() -> None:
+    with pytest.raises(egress.EgressBlockedError):
+        egress.resolve_public("does-not-exist.invalid", 443)
+    with pytest.raises(egress.EgressBlockedError):
+        egress.check_url("https://example.com:99999/")
+    with pytest.raises(egress.EgressBlockedError):
+        egress.check_url("http://example.com/", allow_http=False)
+    assert egress.check_url("http://example.com/", allow_http=True) == ("example.com", 80)
+
+    class Big:
+        def iter_bytes(self) -> Any:
+            yield b"x" * 600_000
+            yield b"x" * 600_000
+
+    with pytest.raises(egress.EgressBlockedError):
+        egress.read_limited(Big())  # type: ignore[arg-type]
+
+    class Small:
+        def iter_bytes(self) -> Any:
+            yield b"ok"
+
+    assert egress.read_limited(Small()) == b"ok"  # type: ignore[arg-type]
+
+
+def test_tokens_reject_unknown_key_ids_and_malformed_claims() -> None:
+    signer = TokenSigner(_ring("k1"))
+    forged = jwt.encode(
+        {
+            "sub": "not-a-uuid",
+            "sid": "x",
+            "org": "y",
+            "typ": "access",
+            "aud": "codify-api",
+            "iss": "codify-api",
+            "iat": int(time.time()),
+            "exp": int(time.time()) + 60,
+        },
+        (b"k1" * 32)[:32],
+        algorithm="HS256",
+        headers={"kid": "k1"},
+    )
+    with pytest.raises(InvalidTokenError):
+        signer.verify_access(forged)
+    with pytest.raises(InvalidTokenError):
+        signer.verify_access("not.a.jwt")
