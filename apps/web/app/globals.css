@@ -2034,3 +2034,16 @@ table.diff code {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* The dashboard checklist sits on the charcoal readiness card; this variant sits on light cards. */
+.checklist-light {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.checklist-light li {
+  background: var(--surface-subtle);
+  color: var(--text);
+  padding: var(--space-2) var(--space-3);
+}
+.checklist-light .check-state {
+  border-color: var(--border-strong);
+}

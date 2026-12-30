@@ -62,7 +62,12 @@ export async function accessible(page: Page): Promise<void> {
   const axe = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
     .analyze();
-  expect(axe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  // Name the offending elements, so a failure says what to fix without opening the trace.
+  expect(
+    axe.violations.map(
+      (v) => `${v.id}: ${v.help} [${v.nodes.map((n) => n.target.join(' ')).join(', ')}]`,
+    ),
+  ).toEqual([]);
 }
 
 export async function signUp(page: Page, email: string, password: string, workspace: string) {

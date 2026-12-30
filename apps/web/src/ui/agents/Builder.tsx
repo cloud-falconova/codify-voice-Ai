@@ -392,7 +392,7 @@ export function AgentBuilder({
               : 'nothing published yet'}
             {agent.has_unpublished_changes || dirty ? ' · draft has unpublished changes' : ''}
           </p>
-          <ul className="checklist">
+          <ul className="checklist checklist-light">
             {readiness.checklist.map((c) => (
               <li key={c.id} data-done={c.done}>
                 <span className="check-state" aria-hidden="true">
