@@ -36,6 +36,8 @@ dev = [
 
 [tool.ruff]
 line-length = 110
+# Third-party workspace skills (reviewed, pinned; see .kiro/skills/PROVENANCE.md) and the legacy app.
+extend-exclude = [".kiro/skills", "legacy"]
 target-version = "py312"
 src = ["packages/core/src", "services/api/src", "services/worker/src", "services/media/src", "tests/python", "migrations"]
 

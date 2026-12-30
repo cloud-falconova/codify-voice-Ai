@@ -75,6 +75,8 @@ jobs:
           persist-credentials: false
       - name: Actions pinned to SHAs; no privileged triggers or write-all
         run: .github/scripts/check-workflows.sh
+      - name: Workspace skills match their reviewed manifest
+        run: .github/scripts/check-skills.sh
 
   lock:
     name: lockfiles
@@ -312,6 +314,10 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
+          # Reviewed third-party skill files are documentation/tooling, not product code.
+          config: |
+            paths-ignore:
+              - .kiro/skills
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{ matrix.language }}"
