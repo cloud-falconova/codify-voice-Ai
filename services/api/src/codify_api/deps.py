@@ -73,13 +73,13 @@ def principal(request: Request, idn: IdentityDep) -> Principal:
             # Still log the refused request against the key's workspace (error-rate accuracy),
             # but at most 60 refused requests per key per minute, so a leaked dead key cannot
             # flood the workspace's request log.
-            p = exc.principal
+            dead = exc.principal
             if (
-                isinstance(p, Principal)
-                and p.api_key_id
-                and idn.limiter.allow_id("dead_key_log", p.api_key_id, limit=60, window_seconds=60)
+                isinstance(dead, Principal)
+                and dead.api_key_id
+                and idn.limiter.allow_id("dead_key_log", dead.api_key_id, limit=60, window_seconds=60)
             ):
-                request.state.principal = p
+                request.state.principal = dead
             raise
     else:
         a = idn.authenticate_access(token)
