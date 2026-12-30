@@ -92,7 +92,7 @@ test('owner journey: signup, MFA, invite a teammate, API key, password reset', a
   const resetLink = await linkFromEmail(mate, /Reset your/);
   await matePage.goto(new URL(resetLink).pathname + new URL(resetLink).search);
   await expect(matePage).toHaveURL(/\/reset-password$/);
-  await matePage.getByLabel('New password').fill('another long memorable phrase');
+  await matePage.getByLabel('New password', { exact: true }).fill('another long memorable phrase');
   await matePage.getByRole('button', { name: 'Change password' }).click();
   await expect(matePage).toHaveURL(/\/login\?notice=reset_done$/);
   await signIn(matePage, mate, 'another long memorable phrase');

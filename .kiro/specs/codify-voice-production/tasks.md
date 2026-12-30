@@ -40,6 +40,21 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 - **Parity:** legacy `http.test.ts` auth/isolation/CSRF/logout/reset cases; `security.test.ts`.
 - **Exit:** cross-tenant matrix test (every route × foreign id → 404) passes; the six RLS/pool/worker/ops tests in design §4 pass under `codify_app`; MFA replay, account recovery and secret-rotation tests in design §12 pass.
 
+### Phase 2 additions from requirements v1.1 (U1–U11 applied to the screens that exist)
+
+- Skills imported at pinned, reviewed revisions into `.kiro/skills/` (U1.2).
+- Design system v2: typed tokens (type scale, spacing, radii, elevation, motion), restrained
+  neumorphic controls, reduced motion, footer (U2, U4, U10).
+- App shell: collapsible sidebar with brand mark, tooltips and active indicator, persisted per user
+  and workspace; mobile drawer; breadcrumbs; document titles; `loading`/`error`/`not-found`/
+  `global-error` boundaries (U3).
+- Dashboard command center framework: widget catalog API with value semantics, versioned per-user
+  per-workspace layout API with optimistic concurrency, Widgets control (add, edit, reorder, resize,
+  hide, reset, save, cancel) with keyboard alternatives. Only widgets backed by data that exists in
+  this phase are enabled; the rest are listed with the phase that will supply their data (U5).
+- `docs/ui/acceptance-matrix.md` and `docs/ui/visual-qa-checklist.md` (U1.1, U11).
+- Playwright on Chromium, Firefox and WebKit at phone, tablet and desktop sizes (U11).
+
 ## Phase 3 — Agents, knowledge and rehearsal
 
 - Agent drafts with optimistic concurrency, publish validation, signed preview tokens, immutable versions, deployments, rollback, restore, archive, clone.
@@ -79,6 +94,62 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 - Telephony carrier via LiveKit SIP; ASR/TTS provider (e.g. ElevenLabs or equivalent) and LLM provider; Google Calendar; WhatsApp BSP; payment gateway.
 - Each adapter moves `unconfigured → configured_unverified → verified` only after a real test request with evidence recorded. No live call without an approved test number and launch sign-off.
 - Pilot: measured latency, Telugu/English quality review by native speakers, cost reconciliation against provider statements.
+
+## Phase 5b — Public marketing website (requirements v1.1 M1–M3)
+
+- `app/(marketing)`: homepage sections, use cases, capabilities, honest integration status, trust and
+  privacy, FAQ, demo/contact form (rate limited, stored via the email outbox), SEO and social
+  metadata, footer. No testimonials, logos, statistics or prices that are not verified.
+
+## Phase 8 — Falconova platform admin foundation (A1–A3, A9)
+
+- Separate platform identity: `platform_users`, platform sessions and tokens with their own audience,
+  mandatory MFA, `/platform/login`; granular platform RBAC; time-limited, audited, revocable grants.
+- Audited support-access workflow (customer-visible, scoped, expiring) instead of impersonation.
+- Admin shell and dashboard (same design system and widget framework) over real customer,
+  workspace and usage data; customer search, segments and profile drill-down.
+- Plans, entitlements and quotas enforced in the domain layer; subscription lifecycle with
+  proration preview, renewals, dunning (notifications gated).
+
+## Phase 9 — Finance and payment gateway control (A4–A5)
+
+- Double-entry journal (immutable, balanced by constraint), chart of accounts, AR subledger created
+  atomically per customer, wallet liability, holds and usage deductions, statements, trial balance,
+  P&L, balance sheet, cash flow, aging, reconciliation; quotations, invoices, credit notes, GST fields
+  and PDFs; reversing entries only.
+- Provider-neutral gateway adapter in sandbox mode, signed webhooks with dedupe, payment success only
+  on verified evidence. Live mode needs credentials, owner approval and qualified accounting review.
+
+## Phase 10 — Notification center (A6)
+
+- Templates, variables, languages, segments, consent and preferences, schedules and triggers,
+  preview/test, opt-out, delivery states (pending, sent, delivered, failed, unknown). Email through
+  the existing outbox; SMS/WhatsApp only with verified providers.
+
+## Phase 11 — LLM provider layer, model routing and the Operations AI Agent (A7–A8, T14, T15)
+
+- Provider connections with vaulted secrets and approved egress; OpenRouter Models API discovery;
+  measured telemetry separate from provider-reported data; workload routing policies with fallbacks,
+  circuit breakers, budgets and routing history.
+- Single permission and approval engine (preview → bound, expiring, single-use approval → outbox →
+  receipt) shared by customer and platform agents.
+- Operations AI Agent: typed read-only tools first, streaming chat with evidence references, approval
+  cards for writes, prompt-injection and tool-misuse test suite.
+
+## Phase 12 — Universal integrations (I1–I4)
+
+- Connector registry, OAuth 2.0 and scoped keys, schema discovery, field mapping with preview,
+  incremental sync with conflict policy and quarantine, native CRM fallback, generated Python and
+  TypeScript clients, workspace operations assistant (read-only by default).
+
+## Voice engineering (V1–V4) inside Phases 6 and 7
+
+- Phase 6 builds technologies 01–10 against simulated audio: VAD and turn-detection adapters,
+  mandatory barge-in with per-turn cancellation and played-audio-only history, interjection policy,
+  per-turn ids for STT partials and TTS chunks, conversation state machine, telemetry with
+  p50/p95/p99 and simulation/lab/real separation.
+- Phase 7 validates Exotel SIP + LiveKit Agents + Sarvam STT/TTS (and an ElevenLabs comparison) on
+  approved numbers only, with native-speaker ratings and measured latency thresholds.
 
 ## Data cut-over
 

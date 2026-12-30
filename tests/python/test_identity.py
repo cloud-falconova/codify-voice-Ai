@@ -491,9 +491,16 @@ def test_api_keys_scoped_logged_rotated_and_revoked(client: TestClient, super_en
         assert client.get(path, headers=kh).status_code == 403, path
     with super_engine.connect() as conn:
         logged = conn.execute(
-            text("SELECT count(*) FROM codify.api_request_log WHERE key_id = :k"), {"k": key["id"]}
-        ).scalar_one()
-    assert logged >= 4
+            text("SELECT path, status FROM codify.api_request_log WHERE key_id = :k ORDER BY id"),
+            {"k": key["id"]},
+        ).all()
+    # Every request the key authenticated is logged with its outcome. /v1/me refuses API keys before
+    # resolving them (account routes are BFF-only), so it has no workspace to log against.
+    assert [(r.path, r.status) for r in logged] == [
+        ("/v1/workspace", 200),
+        ("/v1/workspace/members", 403),
+        ("/v1/workspace/api-keys", 403),
+    ]
 
     rotated = client.post(f"/v1/workspace/api-keys/{key['id']}/rotate", headers=oh)
     assert rotated.status_code == 200
