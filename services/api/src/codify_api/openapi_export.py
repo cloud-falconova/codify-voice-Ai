@@ -25,6 +25,7 @@ def render() -> str:
 
 def main(argv: list[str]) -> int:
     target = Path(argv[0])
+    target.parent.mkdir(parents=True, exist_ok=True)
     doc = render()
     if "--check" in argv[1:]:
         if not target.exists() or target.read_text() != doc:
