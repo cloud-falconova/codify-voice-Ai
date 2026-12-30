@@ -5,9 +5,10 @@ from __future__ import annotations
 import random
 import threading
 import uuid
+from typing import Any, cast
 
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import CursorResult, Engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -86,9 +87,12 @@ def test_cross_tenant_rows_are_invisible_unmodifiable_and_uninsertable(
             == 0
         )
         assert s.execute(text("SELECT count(*) FROM organizations WHERE id = :i"), {"i": b}).scalar_one() == 0
-        upd = s.execute(text("UPDATE outbox_events SET attempts = 99 WHERE id = :i"), {"i": b_event})
+        upd = cast(
+            CursorResult[Any],
+            s.execute(text("UPDATE outbox_events SET attempts = 99 WHERE id = :i"), {"i": b_event}),
+        )
         assert upd.rowcount == 0
-        dele = s.execute(text("DELETE FROM organizations WHERE id = :i"), {"i": b})
+        dele = cast(CursorResult[Any], s.execute(text("DELETE FROM organizations WHERE id = :i"), {"i": b}))
         assert dele.rowcount == 0
     with (
         pytest.raises(DBAPIError, match="row-level security"),
@@ -150,8 +154,8 @@ def test_pool_reuse_never_leaks_between_tenants(factory: sessionmaker[Session]) 
 def test_tenant_transaction_rejects_untrusted_context(factory: sessionmaker[Session]) -> None:
     with (
         pytest.raises(TypeError),
-        tenant_transaction(factory, org_id="not-a-uuid", user_id=None, role="owner"),
-    ):  # type: ignore[arg-type]
+        tenant_transaction(factory, org_id=cast(uuid.UUID, "not-a-uuid"), user_id=None, role="owner"),
+    ):
         pass
     with (
         pytest.raises(ValueError, match="unknown role"),

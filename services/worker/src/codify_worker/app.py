@@ -79,7 +79,7 @@ def publish(refs: list[store.OutboxRef]) -> list[uuid.UUID]:
     failed: list[uuid.UUID] = []
     for ref in refs:
         try:
-            process_event.apply_async(args=[str(ref.id), str(ref.org_id)], task_id=f"{ref.id}")
+            process_event.apply_async(args=(str(ref.id), str(ref.org_id)), task_id=str(ref.id))
         except Exception:  # noqa: BLE001 - broker errors leave the row pending for the next relay pass
             failed.append(ref.id)
     return failed
