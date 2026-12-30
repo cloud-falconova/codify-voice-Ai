@@ -3,7 +3,7 @@ ARG NODE_IMAGE=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /web
-COPY apps/web/package.json apps/web/pnpm-lock.yaml ./
+COPY apps/web/package.json apps/web/pnpm-lock.yaml apps/web/pnpm-workspace.yaml ./
 RUN npm install -g "$(node -p "require('./package.json').packageManager")" && pnpm install --frozen-lockfile --ignore-scripts
 COPY apps/web ./
 ENV NEXT_TELEMETRY_DISABLED=1

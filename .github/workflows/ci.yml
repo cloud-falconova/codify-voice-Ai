@@ -93,8 +93,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: Report current pnpm 10 release (for pin review)
-        run: echo "PNPM-LATEST-10 $(npm view pnpm@10 version | tail -1)"
       - name: Install pinned pnpm
         run: npm install -g "$(node -p "require('./apps/web/package.json').packageManager")"
       - name: uv.lock is present and current
@@ -104,8 +102,13 @@ jobs:
       - name: pnpm-lock.yaml is present and current
         working-directory: apps/web
         run: |
-          if [ -f pnpm-lock.yaml ] && pnpm install --frozen-lockfile --lockfile-only --ignore-scripts; then echo "pnpm-lock.yaml ok"; else
-            pnpm install --lockfile-only --ignore-scripts; ../../.github/scripts/emit-lockfile.sh pnpm-lock.yaml; fi
+          age() { node ../../.github/scripts/check-release-age.mjs pnpm-lock.yaml pnpm-workspace.yaml; }
+          if [ -f pnpm-lock.yaml ] && pnpm install --frozen-lockfile --lockfile-only --ignore-scripts && age; then echo "pnpm-lock.yaml ok"; else
+            # Re-resolve from scratch under minimumReleaseAge, re-verify, then print for review.
+            rm -f pnpm-lock.yaml
+            pnpm install --lockfile-only --ignore-scripts
+            age || echo "::error::regenerated lockfile still violates the release-age policy (a direct pin is too new)"
+            ../../.github/scripts/emit-lockfile.sh pnpm-lock.yaml; fi
 
   python:
     name: python-checks
