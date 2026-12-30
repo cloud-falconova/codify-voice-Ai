@@ -67,3 +67,28 @@ jobs:
           persist-credentials: false
       - name: Actions pinned to SHAs; no privileged triggers or write-all
         run: .github/scripts/check-workflows.sh
+
+  # TEMPORARY (Phase 1 bootstrap): read-only discovery of current package versions and image digests.
+  version-discovery:
+    name: version-discovery
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: npm versions
+        run: |
+          for p in next react react-dom typescript @types/react @types/react-dom @types/node eslint typescript-eslint @next/eslint-plugin-next eslint-plugin-react-hooks prettier vitest @playwright/test @axe-core/playwright pnpm; do echo "NPM $p $(npm view $p version)"; done
+      - name: python versions
+        run: |
+          python3 -m pip install -q --upgrade pip
+          for p in fastapi uvicorn pydantic pydantic-settings sqlalchemy alembic psycopg celery redis httpx argon2-cffi pyotp livekit livekit-api livekit-agents opentelemetry-sdk opentelemetry-instrumentation-fastapi prometheus-client ruff mypy pytest pytest-cov import-linter pip-audit types-redis celery-types; do echo "PY $p $(python3 -m pip index versions $p 2>/dev/null | head -1)"; done
+          uv --version || true
+      - name: image digests
+        run: |
+          for i in postgres:17-alpine postgres:16-alpine redis:7-alpine valkey/valkey:8-alpine livekit/livekit-server:latest minio/minio:latest axllent/mailpit:latest python:3.12-slim-bookworm python:3.13-slim-bookworm node:22-bookworm-slim node:24-bookworm-slim; do docker pull -q $i >/dev/null && echo "IMG $i $(docker inspect --format '{{index .RepoDigests 0}}' $i) $(docker inspect --format '{{.Config.Labels}}' $i | head -c 200)"; done
+          docker run --rm livekit/livekit-server:latest --version || true
+      - name: trivy and uv releases
+        run: |
+          curl -fsSL https://api.github.com/repos/aquasecurity/trivy/releases/latest | grep -m1 '"tag_name"'
+          curl -fsSL https://api.github.com/repos/astral-sh/uv/releases/latest | grep -m1 '"tag_name"'
