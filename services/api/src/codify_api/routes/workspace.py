@@ -17,15 +17,23 @@ from codify_api.schemas import (
     ApiKeyIn,
     ApiKeyOut,
     AuditEventOut,
+    DashboardOut,
     Done,
     InvitationOut,
     InviteIn,
+    LayoutIn,
+    LayoutOut,
     MemberOut,
     OrgOut,
+    PreferenceIn,
+    PreferenceOut,
     RoleIn,
+    SearchResultOut,
 )
+from codify_core.dashboard import metrics
 from codify_core.db.engine import tenant_transaction
-from codify_core.identity import apikeys, auditlog, members
+from codify_core.identity import apikeys, auditlog, members, preferences
+from codify_core.identity import search as workspace_search
 from codify_core.identity.rbac import Principal, require
 from codify_core.identity.service import Identity
 
@@ -146,3 +154,72 @@ async def audit_events(
 async def accept_invitation(body: AcceptIn, a: ActorDep, idn: IdentityDep) -> AccessTokenOut:
     org_id, token = await run_in_threadpool(members.accept_invitation, idn, a, body.token)
     return AccessTokenOut(access_token=token, expires_in=idn.settings.access_token_ttl_seconds, org_id=org_id)
+
+
+def _layout(idn: Identity, p: Principal) -> LayoutOut:
+    value, version = preferences.get(idn, p, "dashboard")
+    if value is None:
+        return LayoutOut.model_validate(
+            {"items": metrics.default_layout(p), "version": 0, "is_default": True}
+        )
+    items = metrics.sanitize_layout(p, value["items"])
+    return LayoutOut.model_validate({"items": items, "version": version, "is_default": False})
+
+
+@router.get("/dashboard", response_model=DashboardOut)
+async def dashboard(p: UserPrincipalDep, idn: IdentityDep) -> DashboardOut:
+    snap, layout = await run_in_threadpool(lambda: (metrics.snapshot(idn, p), _layout(idn, p)))
+    return DashboardOut.model_validate({**snap, "layout": layout.model_dump()})
+
+
+@router.put("/dashboard/layout", response_model=LayoutOut)
+async def save_layout(body: LayoutIn, p: UserPrincipalDep, idn: IdentityDep) -> LayoutOut:
+    items = metrics.sanitize_layout(p, [i.model_dump() for i in body.items])
+    version = await run_in_threadpool(
+        lambda: preferences.put(
+            idn, p, "dashboard", {"schema": 1, "items": items}, expected_version=body.version
+        )
+    )
+    return LayoutOut.model_validate({"items": items, "version": version, "is_default": False})
+
+
+@router.delete("/dashboard/layout", response_model=LayoutOut)
+async def reset_layout(p: UserPrincipalDep, idn: IdentityDep) -> LayoutOut:
+    """Back to the role default. Implemented as saving the default, so other tabs see a new version."""
+    current = await run_in_threadpool(_layout, idn, p)
+    items = metrics.default_layout(p)
+    if current.is_default:
+        return current
+    version = await run_in_threadpool(
+        lambda: preferences.put(
+            idn, p, "dashboard", {"schema": 1, "items": items}, expected_version=current.version
+        )
+    )
+    return LayoutOut.model_validate({"items": items, "version": version, "is_default": False})
+
+
+@router.get("/preferences/{key}", response_model=PreferenceOut)
+async def get_preference(
+    key: preferences.PreferenceKey, p: UserPrincipalDep, idn: IdentityDep
+) -> PreferenceOut:
+    value, version = await run_in_threadpool(preferences.get, idn, p, key)
+    return PreferenceOut(key=key, value=value, version=version)
+
+
+@router.put("/preferences/{key}", response_model=PreferenceOut)
+async def put_preference(
+    key: preferences.PreferenceKey, body: PreferenceIn, p: UserPrincipalDep, idn: IdentityDep
+) -> PreferenceOut:
+    version = await run_in_threadpool(
+        lambda: preferences.put(idn, p, key, body.value, expected_version=body.version)
+    )
+    value, _ = await run_in_threadpool(preferences.get, idn, p, key)
+    return PreferenceOut(key=key, value=value, version=version)
+
+
+@router.get("/search", response_model=list[SearchResultOut])
+async def search(
+    p: UserPrincipalDep, idn: IdentityDep, q: Annotated[str, Query(min_length=2, max_length=80)]
+) -> list[SearchResultOut]:
+    rows = await run_in_threadpool(workspace_search.search, idn, p, q)
+    return [SearchResultOut.model_validate(r) for r in rows]

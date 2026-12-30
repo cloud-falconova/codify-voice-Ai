@@ -564,6 +564,10 @@ def test_cross_tenant_route_matrix_returns_404_for_every_foreign_id(
         if "{" in getattr(r, "path", "")
     }
     covered = {(m, p) for m, p, _ in matrix}
+    # Path parameters that are not resource ids (a fixed enum scoped to the caller) cannot name another
+    # tenant's data; their isolation is tested in test_preferences_are_isolated_per_user_and_workspace.
+    not_ids = {"/v1/workspace/preferences/{key}"}
+    templated = {(m, p) for m, p in templated if p not in not_ids}
     for method, path in templated:
         assert any(m == method and p.startswith(path.split("{", 1)[0]) for m, p in covered), (
             f"{method} {path} is missing from the cross-tenant matrix"
@@ -685,3 +689,179 @@ def test_ops_role_reads_only_through_audited_functions(
     assert audited == "codify_ops"
     with app_engine.connect() as conn, pytest.raises(DBAPIError, match="permission denied"):
         conn.execute(text("SELECT * FROM ops_org_overview('a valid looking reason')"))
+
+
+# ---------------------------------------------------------------- preferences, dashboard, search (v1.1 U3, U5)
+
+
+def test_preferences_are_isolated_per_user_and_workspace_with_optimistic_concurrency(
+    client: TestClient,
+) -> None:
+    _, a = new_user(client, workspace="Prefs A")
+    ah = auth(a["access_token"])
+    first = client.get("/v1/workspace/preferences/shell", headers=ah).json()
+    assert first == {"key": "shell", "value": None, "version": 0}
+    saved = client.put(
+        "/v1/workspace/preferences/shell", headers=ah, json={"value": {"sidebar": "collapsed"}, "version": 0}
+    )
+    assert saved.status_code == 200 and saved.json()["version"] == 1
+    stale = client.put(
+        "/v1/workspace/preferences/shell", headers=ah, json={"value": {"sidebar": "expanded"}, "version": 0}
+    )
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "preference_conflict"
+    bad = client.put(
+        "/v1/workspace/preferences/shell", headers=ah, json={"value": {"sidebar": "huge"}, "version": 1}
+    )
+    assert bad.status_code == 400
+    extra = client.put(
+        "/v1/workspace/preferences/shell",
+        headers=ah,
+        json={"value": {"sidebar": "collapsed", "x": 1}, "version": 1},
+    )
+    assert extra.status_code == 400
+    assert client.get("/v1/workspace/preferences/nope", headers=ah).status_code == 400
+
+    # Same user, other workspace: separate preferences.
+    other = client.post("/v1/me/workspaces", headers=ah, json={"name": "Prefs A2"}).json()["access_token"]
+    assert client.get("/v1/workspace/preferences/shell", headers=auth(other)).json()["version"] == 0
+    # Other user: never sees A's row.
+    _, b = new_user(client, workspace="Prefs B")
+    assert (
+        client.get("/v1/workspace/preferences/shell", headers=auth(b["access_token"])).json()["value"] is None
+    )
+
+
+def test_dashboard_values_are_exact_authorized_and_never_invented(
+    client: TestClient, super_engine: Engine
+) -> None:
+    _, owner = new_user(client, workspace="Dash")
+    oh = auth(owner["access_token"])
+    client.post("/v1/workspace/invitations", headers=oh, json={"email": addr(), "role": "viewer"})
+    key = client.post("/v1/workspace/api-keys", headers=oh, json={"name": "Dash key"}).json()
+    kh = auth(key["token"])
+    assert client.get("/v1/workspace", headers=kh).status_code == 200
+    assert client.get("/v1/workspace/members", headers=kh).status_code == 403
+
+    r = client.get("/v1/workspace/dashboard", headers=oh)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    w = {x["id"]: x for x in body["widgets"]}
+    assert len(w) >= 30 and body["timezone"] == "Asia/Kolkata" and body["simulated"] is False
+    assert w["members_total"]["data"] == {"value": 1}
+    assert w["invitations_pending"]["data"] == {"value": 1}
+    assert w["mfa_coverage"]["data"] == {"numerator": 0, "denominator": 1, "value": 0.0}
+    assert w["api_keys_active"]["data"] == {"value": 1}
+    assert w["api_requests_7d"]["data"]["value"] == 2 and len(w["api_requests_7d"]["data"]["series"]) == 7
+    assert w["api_error_rate_7d"]["data"] == {"numerator": 1, "denominator": 2, "value": 50.0}
+    readiness = w["workspace_readiness"]["data"]
+    assert readiness["denominator"] == 3 and readiness["numerator"] == 2  # invited + key, MFA still off
+    alerts = [a["label"] for a in w["operational_alerts"]["data"]["items"]]
+    assert "Your account has no two-step verification" in alerts
+    assert {a["action"] for a in w["recent_activity"]["data"]["items"]} >= {
+        "invitation.created",
+        "api_key.created",
+    }
+    # Widgets without data yet are honest about it.
+    assert w["calls_total"]["status"] == "unavailable" and w["calls_total"]["data"] is None
+    assert w["wallet_balance"]["available_in"]
+    assert body["layout"]["is_default"] is True and body["layout"]["items"][0]["id"] == "workspace_readiness"
+
+    # A fresh workspace with no API traffic has no error rate (not 0 %).
+    _, empty = new_user(client, workspace="Dash empty")
+    ew = {
+        x["id"]: x
+        for x in client.get("/v1/workspace/dashboard", headers=auth(empty["access_token"])).json()["widgets"]
+    }
+    assert ew["api_error_rate_7d"]["data"] == {"numerator": 0, "denominator": 0, "value": None}
+
+    # API keys cannot read the dashboard (account surface).
+    assert client.get("/v1/workspace/dashboard", headers=kh).status_code == 403
+
+
+def test_dashboard_permissions_and_layout_persistence(client: TestClient, super_engine: Engine) -> None:
+    _, owner = new_user(client, workspace="Layout")
+    oh = auth(owner["access_token"])
+    viewer_email = addr()
+    client.post("/v1/workspace/invitations", headers=oh, json={"email": viewer_email, "role": "viewer"})
+    token = link_token(last_email(super_engine, viewer_email, "invitation")["url"])
+    signup(client, viewer_email)
+    vt = login(client, viewer_email)
+    vh = auth(
+        client.post("/v1/invitations/accept", headers=auth(vt["access_token"]), json={"token": token}).json()[
+            "access_token"
+        ]
+    )
+
+    vw = {x["id"]: x for x in client.get("/v1/workspace/dashboard", headers=vh).json()["widgets"]}
+    for hidden in (
+        "mfa_coverage",
+        "invitations_pending",
+        "api_keys_active",
+        "api_requests_7d",
+        "recent_activity",
+    ):
+        assert vw[hidden]["status"] == "forbidden" and vw[hidden]["data"] is None, hidden
+    assert vw["members_total"]["status"] == "ok"
+    vlayout = client.get("/v1/workspace/dashboard", headers=vh).json()["layout"]
+    assert all(vw[i["id"]]["status"] == "ok" for i in vlayout["items"])
+
+    # Owner saves a layout; widgets the viewer cannot see are dropped from the viewer's own saves.
+    saved = client.put(
+        "/v1/workspace/dashboard/layout",
+        headers=oh,
+        json={
+            "items": [{"id": "api_requests_7d", "size": "l"}, {"id": "members_total", "size": "s"}],
+            "version": 0,
+        },
+    )
+    assert saved.status_code == 200 and saved.json()["version"] == 1
+    again = client.get("/v1/workspace/dashboard", headers=oh).json()["layout"]
+    assert again == {
+        "items": [{"id": "api_requests_7d", "size": "l"}, {"id": "members_total", "size": "s"}],
+        "version": 1,
+        "is_default": False,
+    }
+    conflict = client.put("/v1/workspace/dashboard/layout", headers=oh, json={"items": [], "version": 0})
+    assert conflict.status_code == 409
+    dup = client.put(
+        "/v1/workspace/dashboard/layout",
+        headers=oh,
+        json={
+            "items": [{"id": "members_total", "size": "s"}, {"id": "members_total", "size": "m"}],
+            "version": 1,
+        },
+    )
+    assert dup.status_code == 400
+    vsave = client.put(
+        "/v1/workspace/dashboard/layout",
+        headers=vh,
+        json={
+            "items": [
+                {"id": "api_requests_7d", "size": "l"},
+                {"id": "members_total", "size": "m"},
+                {"id": "calls_total", "size": "s"},
+            ],
+            "version": 0,
+        },
+    )
+    assert vsave.json()["items"] == [{"id": "members_total", "size": "m"}]
+    reset = client.delete("/v1/workspace/dashboard/layout", headers=oh).json()
+    assert reset["items"][0]["id"] == "workspace_readiness" and reset["version"] == 2
+
+
+def test_workspace_search_is_scoped_escaped_and_permissioned(client: TestClient) -> None:
+    email_a, a = new_user(client, workspace="Search A")
+    ah = auth(a["access_token"])
+    client.post("/v1/workspace/api-keys", headers=ah, json={"name": "Billing sync"})
+    _, b = new_user(client, workspace="Search B")
+    bh = auth(b["access_token"])
+    client.post("/v1/workspace/api-keys", headers=bh, json={"name": "Billing secret"})
+
+    found = client.get("/v1/workspace/search", headers=ah, params={"q": "billing"}).json()
+    assert [r["title"] for r in found if r["type"] == "api_key"] == ["Billing sync"]
+    me_hits = client.get("/v1/workspace/search", headers=ah, params={"q": email_a[:8]}).json()
+    assert any(r["type"] == "member" for r in me_hits)
+    assert client.get("/v1/workspace/search", headers=ah, params={"q": "%"}).status_code == 400
+    assert client.get("/v1/workspace/search", headers=ah, params={"q": "%%"}).json() == []
+    assert client.get("/v1/workspace/search", headers=ah, params={"q": "__"}).json() == []
+    assert client.get("/v1/workspace/search", headers=ah, params={"q": "x" * 81}).status_code == 400

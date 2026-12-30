@@ -13,7 +13,7 @@ from codify_core.db.engine import global_transaction, tenant_transaction
 from codify_core.errors import ConflictError, NotFoundError
 from codify_core.identity import audit, email, idempotency
 from codify_core.identity.errors import InvalidLinkError
-from codify_core.identity.rbac import ForbiddenError, Principal, Role, require, require_user
+from codify_core.identity.rbac import ForbiddenError, Principal, Role, can, require, require_user
 from codify_core.identity.service import Actor, Identity, normalise_email
 from codify_core.security.tokens import digest, new_secret
 
@@ -29,18 +29,20 @@ def list_members(idn: Identity, p: Principal) -> list[dict[str, Any]]:
     with _tx(idn, p) as s:
         rows = s.execute(
             text(
-                "SELECT u.id, u.name, u.email, m.role, m.created_at FROM memberships m"
-                " JOIN users u ON u.id = m.user_id WHERE m.org_id = :o ORDER BY m.created_at, u.id"
-            ),
-            {"o": p.org_id},
+                "SELECT user_id, name, email, role, joined_at, mfa_enabled FROM member_profiles()"
+                " ORDER BY joined_at, user_id"
+            )
         ).all()
+    # Two-step status of teammates is security information: only owners see it.
+    show_mfa = can(p.role, "members.manage")
     return [
         {
-            "user_id": str(r.id),
+            "user_id": str(r.user_id),
             "name": r.name,
             "email": r.email,
             "role": r.role,
-            "joined_at": r.created_at.isoformat(),
+            "joined_at": r.joined_at.isoformat(),
+            "mfa_enabled": bool(r.mfa_enabled) if show_mfa else None,
         }
         for r in rows
     ]
@@ -118,11 +120,7 @@ def invite(
 
         def create() -> dict[str, Any]:
             member = s.execute(
-                text(
-                    "SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id"
-                    " WHERE m.org_id = :o AND u.email_norm = :e"
-                ),
-                {"o": p.org_id, "e": email_norm},
+                text("SELECT 1 FROM member_profiles() WHERE email_norm = :e"), {"e": email_norm}
             ).first()
             if member:
                 raise ConflictError("That person is already a member.")

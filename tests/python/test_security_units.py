@@ -225,3 +225,32 @@ def test_rate_limit_error_carries_retry_after() -> None:
         RateLimiter(Broken()).hit("b", "s", limit=1, window_seconds=60)
     assert RateLimitedError(7).retry_after == 7
     assert time.time() > 0
+
+
+def test_dashboard_catalog_is_well_formed() -> None:
+    from codify_core.dashboard.catalog import CATALOG, DEFAULT_LAYOUT
+    from codify_core.identity.rbac import PERMISSIONS
+
+    ids = [w.id for w in CATALOG]
+    assert len(ids) == len(set(ids)) and len(ids) >= 30
+    for w in CATALOG:
+        assert w.permission in PERMISSIONS, w.id
+        if w.available:
+            assert w.measurement, f"{w.id} must document how it is measured"
+        if w.kind == "ratio" and w.available:
+            assert w.denominator, f"{w.id} must name its denominator"
+    available = {w.id for w in CATALOG if w.available}
+    for profile in DEFAULT_LAYOUT.values():
+        assert {i for i, _ in profile} <= available
+
+
+def test_preference_migration_and_validation() -> None:
+    from codify_core.identity.preferences import migrate
+
+    assert migrate("dashboard", {"items": ["members_total"], "schema": 0}) == {
+        "schema": 1,
+        "items": [{"id": "members_total", "size": "s"}],
+    }
+    assert migrate("dashboard", {"schema": 1, "items": [{"id": "BAD ID"}]}) == {"schema": 1, "items": []}
+    assert migrate("shell", {"sidebar": "collapsed"}) == {"sidebar": "collapsed"}
+    assert migrate("shell", {"sidebar": 5}) == {"sidebar": "expanded"}

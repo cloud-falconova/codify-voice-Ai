@@ -139,6 +139,7 @@ class MemberOut(BaseModel):
     email: str
     role: Role
     joined_at: str
+    mfa_enabled: bool | None = Field(default=None, description="Shown to workspace owners only.")
 
 
 class RoleIn(Strict):
@@ -190,3 +191,63 @@ class AuditEventOut(BaseModel):
     target_id: str | None
     metadata: dict[str, Any]
     created_at: str
+
+
+class PreferenceOut(BaseModel):
+    key: Literal["shell", "dashboard"]
+    value: dict[str, Any] | None = Field(description="Null when never saved; apply defaults.")
+    version: int = Field(description="Pass back unchanged when saving; 0 means not saved yet.")
+
+
+class PreferenceIn(Strict):
+    value: dict[str, Any]
+    version: int = Field(ge=0)
+
+
+class LayoutItemOut(BaseModel):
+    id: str
+    size: Literal["s", "m", "l"]
+
+
+class LayoutIn(Strict):
+    items: list[LayoutItemOut] = Field(max_length=40)
+    version: int = Field(ge=0)
+
+
+class LayoutOut(BaseModel):
+    items: list[LayoutItemOut]
+    version: int
+    is_default: bool
+
+
+class WidgetOut(BaseModel):
+    id: str
+    title: str
+    category: str
+    description: str
+    kind: Literal["kpi", "ratio", "breakdown", "series", "list", "checklist", "alerts"]
+    default_size: Literal["s", "m", "l"]
+    unit: str | None
+    measurement: str
+    time_range: str | None
+    denominator_label: str | None
+    drill_href: str | None
+    available_in: str | None
+    status: Literal["ok", "forbidden", "unavailable"]
+    data: dict[str, Any] | None = None
+
+
+class DashboardOut(BaseModel):
+    generated_at: str
+    timezone: str
+    simulated: bool
+    widgets: list[WidgetOut]
+    layout: LayoutOut
+
+
+class SearchResultOut(BaseModel):
+    type: Literal["member", "invitation", "api_key"]
+    id: str
+    title: str
+    subtitle: str
+    href: str

@@ -159,10 +159,6 @@ jobs:
         run: uv run mypy
       - name: Import boundaries
         run: uv run lint-imports
-      - name: OpenAPI document is current
-        run: |
-          if ! uv run python -m codify_api.openapi_export apps/web/src/api/openapi.json --check; then
-            .github/scripts/emit-lockfile.sh apps/web/src/api/openapi.json; fi
       - name: Bootstrap database roles
         run: deploy/postgres/bootstrap.sh
       - name: Migrations up, down, up
@@ -176,6 +172,10 @@ jobs:
         run: |
           uv export --locked --all-packages --no-dev --no-emit-workspace --format requirements-txt > /tmp/requirements.txt
           uv run pip-audit --strict --requirement /tmp/requirements.txt --disable-pip
+      - name: OpenAPI document is current
+        run: |
+          if ! uv run python -m codify_api.openapi_export apps/web/src/api/openapi.json --check; then
+            .github/scripts/emit-lockfile.sh apps/web/src/api/openapi.json; fi
 
   web:
     name: web-checks
