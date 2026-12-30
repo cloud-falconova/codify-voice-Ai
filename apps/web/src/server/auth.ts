@@ -1,5 +1,6 @@
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { clientIpFrom } from '@/lib/proxy';
 import { call, type ApiResult, type CallOptions, type Schemas } from '@/server/api';
 import {
   SESSION_COOKIE,
@@ -14,14 +15,13 @@ import {
 
 export type Me = Schemas['MeOut'];
 
-/** Only trust X-Forwarded-For when a known reverse proxy sets it (CODIFY_TRUST_PROXY=1). */
 export async function requestContext(): Promise<Pick<CallOptions, 'clientIp' | 'userAgent'>> {
   const h = await headers();
-  const forwarded =
-    process.env.CODIFY_TRUST_PROXY === '1'
-      ? (h.get('x-forwarded-for') ?? '').split(',')[0]?.trim()
-      : undefined;
-  return { clientIp: forwarded || undefined, userAgent: h.get('user-agent') ?? undefined };
+  const hops = Number.parseInt(process.env.CODIFY_TRUSTED_PROXY_HOPS ?? '0', 10) || 0;
+  return {
+    clientIp: clientIpFrom(h.get('x-forwarded-for'), hops),
+    userAgent: h.get('user-agent') ?? undefined,
+  };
 }
 
 export async function currentSession(): Promise<SessionData | null> {

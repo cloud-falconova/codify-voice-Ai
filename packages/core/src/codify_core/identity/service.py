@@ -23,6 +23,7 @@ from codify_core.errors import NotFoundError
 from codify_core.identity import audit, email
 from codify_core.identity.errors import (
     FieldError,
+    InactiveApiKeyError,
     InvalidCodeError,
     InvalidCredentialsError,
     InvalidLinkError,
@@ -107,58 +108,109 @@ class Identity:
 
     # ------------------------------------------------------------------ signup / login
 
-    def signup(self, *, name: str, email_addr: str, password: str, org_name: str, client_ip: str) -> None:
-        """Same response whether or not the email is registered (no enumeration)."""
-        self.limiter.hit("signup_ip", client_ip, limit=self.settings.rl_signup_per_ip, window_seconds=3600)
+    def signup(
+        self, *, name: str, email_addr: str, password: str, org_name: str, client_ip: str | None
+    ) -> None:
+        """Start a signup. Nothing is created until the mailbox owner opens the activation link, so an
+        address cannot be claimed by someone else and the response never reveals whether it exists."""
+        if client_ip:
+            self.limiter.hit(
+                "signup_ip", client_ip, limit=self.settings.rl_signup_per_ip, window_seconds=3600
+            )
         email_norm = normalise_email(email_addr)
+        self.limiter.hit(
+            "signup_acct", email_norm, limit=self.settings.rl_reset_per_account, window_seconds=3600
+        )
         problem = passwords.policy_error(password, email=email_norm)
         if problem:
             raise FieldError("password", problem)
         password_hash = passwords.hash_password(password)  # always paid, so both paths cost the same
+        token = new_secret("cva")
         with global_transaction(self.factory) as s:
             existing = s.execute(text("SELECT id FROM auth_find_user(:e)"), {"e": email_norm}).first()
-        if existing is None:
-            user_id, org_id = uuid.uuid4(), uuid.uuid4()
-            try:
-                with tenant_transaction(self.factory, org_id=org_id, user_id=user_id, role="owner") as s:
-                    s.execute(
-                        text(
-                            "INSERT INTO users (id, email, email_norm, name, password_hash)"
-                            " VALUES (:id, :email, :norm, :name, :h)"
-                        ),
-                        {
-                            "id": user_id,
-                            "email": email_addr.strip(),
-                            "norm": email_norm,
-                            "name": name,
-                            "h": password_hash,
-                        },
-                    )
-                    s.execute(
-                        text("INSERT INTO organizations (id, name) VALUES (:id, :n)"),
-                        {"id": org_id, "n": org_name},
-                    )
-                    s.execute(
-                        text("INSERT INTO memberships (org_id, user_id, role) VALUES (:o, :u, 'owner')"),
-                        {"o": org_id, "u": user_id},
-                    )
-                    p = Principal(user_id, org_id, "owner")
-                    audit.record(s, p, "org.created", target_type="organization", target_id=str(org_id))
-                    audit.auth_event(s, "signup.created", user_id=user_id)
+            if existing is not None:
+                email.enqueue(
+                    s,
+                    to=email_norm,
+                    template="signup_existing",
+                    params={"url": f"{self.settings.public_web_url}/login"},
+                )
+                audit.auth_event(s, "signup.existing", subject=email_norm)
                 return
-            except IntegrityError:
-                pass  # lost a race with a concurrent signup for the same email: treat as existing
-        with global_transaction(self.factory) as s:
+            s.execute(
+                text(
+                    "INSERT INTO pending_signups (id, email, email_norm, name, org_name, password_hash,"
+                    " token_hash, expires_at) VALUES (:id, :email, :norm, :name, :org, :h, :th,"
+                    " now() + make_interval(hours => 24))"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "email": email_addr.strip(),
+                    "norm": email_norm,
+                    "name": name,
+                    "org": org_name,
+                    "h": password_hash,
+                    "th": digest(token),
+                },
+            )
             email.enqueue(
                 s,
-                to=email_norm,
-                template="signup_existing",
-                params={"url": f"{self.settings.public_web_url}/login"},
+                to=email_addr.strip(),
+                template="signup_verify",
+                params={"url": f"{self.settings.public_web_url}/activate?token={token}"},
             )
-            audit.auth_event(s, "signup.existing", subject=email_norm)
+            audit.auth_event(s, "signup.requested", subject=email_norm)
 
-    def login(self, *, email_addr: str, password: str, client_ip: str, user_agent: str = "") -> LoginResult:
-        self.limiter.hit("login_ip", client_ip, limit=self.settings.rl_login_per_ip, window_seconds=900)
+    def activate_signup(self, token: str) -> None:
+        """Create the account from a pending signup. Single use; the first activation for an address
+        cancels every other pending signup for it."""
+        with global_transaction(self.factory) as s:
+            row = s.execute(
+                text(
+                    "SELECT signup_id, email, email_norm, name, org_name, password_hash"
+                    " FROM auth_resolve_signup(:h)"
+                ),
+                {"h": digest(token)},
+            ).first()
+        if row is None:
+            raise InvalidLinkError()
+        user_id, org_id = uuid.uuid4(), uuid.uuid4()
+        try:
+            with tenant_transaction(self.factory, org_id=org_id, user_id=user_id, role="owner") as s:
+                if not s.execute(text("SELECT auth_consume_signup(:id)"), {"id": row.signup_id}).scalar():
+                    raise InvalidLinkError()
+                s.execute(
+                    text(
+                        "INSERT INTO users (id, email, email_norm, name, password_hash)"
+                        " VALUES (:id, :email, :norm, :name, :h)"
+                    ),
+                    {
+                        "id": user_id,
+                        "email": row.email,
+                        "norm": row.email_norm,
+                        "name": row.name,
+                        "h": row.password_hash,
+                    },
+                )
+                s.execute(
+                    text("INSERT INTO organizations (id, name) VALUES (:id, :n)"),
+                    {"id": org_id, "n": row.org_name},
+                )
+                s.execute(
+                    text("INSERT INTO memberships (org_id, user_id, role) VALUES (:o, :u, 'owner')"),
+                    {"o": org_id, "u": user_id},
+                )
+                p = Principal(user_id, org_id, "owner")
+                audit.record(s, p, "org.created", target_type="organization", target_id=str(org_id))
+                audit.auth_event(s, "signup.created", user_id=user_id)
+        except IntegrityError:
+            raise InvalidLinkError() from None  # the address became an account through another link
+
+    def login(
+        self, *, email_addr: str, password: str, client_ip: str | None, user_agent: str = ""
+    ) -> LoginResult:
+        if client_ip:
+            self.limiter.hit("login_ip", client_ip, limit=self.settings.rl_login_per_ip, window_seconds=900)
         try:
             email_norm = normalise_email(email_addr)
         except FieldError:
@@ -201,7 +253,10 @@ class Identity:
             user_id, jti = self.signer.verify_mfa_challenge(mfa_token)
         except InvalidTokenError:
             raise UnauthenticatedError("Your sign-in expired. Please sign in again.") from None
-        self.limiter.hit_id("mfa_user", user_id, limit=self.settings.rl_mfa_per_user, window_seconds=300)
+        self.limiter.hit_id("mfa_signin", user_id, limit=self.settings.rl_mfa_per_user, window_seconds=300)
+        self.limiter.hit_id(
+            "mfa_signin_day", user_id, limit=self.settings.rl_mfa_per_user_day, window_seconds=86400
+        )
         accepted = False
         with user_transaction(self.factory, user_id=user_id) as s:
             row = s.execute(
@@ -214,7 +269,7 @@ class Identity:
                 if code:
                     accepted = self._consume_totp(s, user_id, row.mfa_totp_secret, row.mfa_last_step, code)
                 elif recovery_code:
-                    accepted = self._consume_recovery_code(s, user_id, recovery_code)
+                    accepted = self.consume_recovery_code(s, user_id, recovery_code)
             if accepted:
                 # The challenge token is single use; claiming it inside the transaction means a
                 # replayed challenge rolls back the step/recovery-code consumption too.
@@ -245,7 +300,7 @@ class Identity:
         )
         return bool(getattr(done, "rowcount", 0) == 1)
 
-    def _consume_recovery_code(self, s: Session, user_id: uuid.UUID, code: str) -> bool:
+    def consume_recovery_code(self, s: Session, user_id: uuid.UUID, code: str) -> bool:
         candidate = totp.normalise_recovery_code(code)
         rows = s.execute(
             text(
@@ -334,19 +389,50 @@ class Identity:
         with user_transaction(self.factory, user_id=row.user_id) as s:
             if row.used_at is not None:
                 if now - row.used_at <= timedelta(seconds=self.settings.refresh_reuse_grace_seconds):
-                    raise RefreshInProgressError()
-                # Reuse of a rotated token: assume theft and revoke the whole family (the session).
-                self._revoke_sessions(s, "id = :sid", {"sid": row.session_id}, "refresh_reuse")
-                audit.auth_event(
-                    s, "refresh.reuse_detected", user_id=row.user_id, detail={"session": str(row.session_id)}
-                )
-                reuse = True
+                    # A retry inside the grace window (parallel requests, a lost response): hand back
+                    # the successor that was issued, instead of ending the session.
+                    sealed = s.execute(
+                        text("SELECT successor_sealed FROM refresh_tokens WHERE id = :id"),
+                        {"id": row.token_id},
+                    ).scalar()
+                    if not sealed:
+                        raise RefreshInProgressError()
+                    new_refresh = self.vault.open(sealed, aad=f"refresh-successor:{row.token_id}").decode()
+                    org = self._valid_org(
+                        s,
+                        row.user_id,
+                        s.execute(
+                            text("SELECT org_id FROM auth_sessions WHERE id = :sid"), {"sid": row.session_id}
+                        ).scalar(),
+                    )
+                else:
+                    # Reuse of a rotated token after the window: assume theft, revoke the family.
+                    self._revoke_sessions(s, "id = :sid", {"sid": row.session_id}, "refresh_reuse")
+                    s.execute(
+                        text("UPDATE refresh_tokens SET successor_sealed = NULL WHERE session_id = :sid"),
+                        {"sid": row.session_id},
+                    )
+                    audit.auth_event(
+                        s,
+                        "refresh.reuse_detected",
+                        user_id=row.user_id,
+                        detail={"session": str(row.session_id)},
+                    )
+                    reuse = True
             elif row.expires_at <= now:
                 raise UnauthenticatedError()
             else:
                 claimed = s.execute(
-                    text("UPDATE refresh_tokens SET used_at = now() WHERE id = :id AND used_at IS NULL"),
-                    {"id": row.token_id},
+                    text(
+                        "UPDATE refresh_tokens SET used_at = now(), successor_sealed = :succ"
+                        " WHERE id = :id AND used_at IS NULL"
+                    ),
+                    {
+                        "id": row.token_id,
+                        "succ": self.vault.seal(
+                            new_refresh.encode(), aad=f"refresh-successor:{row.token_id}"
+                        ),
+                    },
                 )
                 if getattr(claimed, "rowcount", 0) != 1:
                     raise RefreshInProgressError()
@@ -410,8 +496,9 @@ class Identity:
 
     # ------------------------------------------------------------------ password reset
 
-    def request_password_reset(self, *, email_addr: str, client_ip: str) -> None:
-        self.limiter.hit("reset_ip", client_ip, limit=self.settings.rl_login_per_ip, window_seconds=3600)
+    def request_password_reset(self, *, email_addr: str, client_ip: str | None) -> None:
+        if client_ip:
+            self.limiter.hit("reset_ip", client_ip, limit=self.settings.rl_login_per_ip, window_seconds=3600)
         try:
             email_norm = normalise_email(email_addr)
         except FieldError:
@@ -487,14 +574,16 @@ class Identity:
         with user_transaction(self.factory, user_id=claims.user_id) as s:
             row = s.execute(
                 text(
-                    "SELECT (s.revoked_at IS NULL AND s.expires_at > now()) AS live, u.disabled_at, m.role"
+                    "SELECT (s.revoked_at IS NULL AND s.expires_at > now()) AS live, u.disabled_at, m.role,"
+                    " (u.mfa_enabled_at IS NULL OR s.auth_level = 'mfa') AS level_ok"
                     " FROM auth_sessions s JOIN users u ON u.id = s.user_id"
                     " LEFT JOIN memberships m ON m.user_id = s.user_id AND m.org_id = :org"
                     " WHERE s.id = :sid"
                 ),
                 {"sid": claims.session_id, "org": claims.org_id},
             ).first()
-        if row is None or not row.live or row.disabled_at is not None:
+        # A password-only session cannot outlive the user turning two-step verification on.
+        if row is None or not row.live or row.disabled_at is not None or not row.level_ok:
             raise UnauthenticatedError()
         role: Role | None = row.role
         return Actor(claims.user_id, claims.session_id, claims.org_id if role else None, role)
@@ -502,20 +591,25 @@ class Identity:
     def authenticate_api_key(self, token: str) -> Principal:
         with global_transaction(self.factory) as s:
             row = s.execute(
-                text("SELECT key_id, org_id, created_by FROM auth_resolve_api_key(:h)"), {"h": digest(token)}
+                text("SELECT key_id, org_id, created_by, active FROM auth_resolve_api_key(:h)"),
+                {"h": digest(token)},
             ).first()
         if row is None:
             raise UnauthenticatedError("This API key is invalid, expired or revoked.")
+        log_as = Principal(row.created_by, row.org_id, "viewer", api_key_id=row.key_id)
+        if not row.active:
+            raise InactiveApiKeyError(log_as)
         with tenant_transaction(self.factory, org_id=row.org_id, user_id=row.created_by, role="viewer") as s:
             k = s.execute(
                 text(
-                    "SELECT k.scopes, m.role FROM api_keys k LEFT JOIN memberships m"
-                    " ON m.org_id = k.org_id AND m.user_id = k.created_by WHERE k.id = :id"
+                    "SELECT k.scopes, m.role, u.disabled_at FROM api_keys k"
+                    " LEFT JOIN memberships m ON m.org_id = k.org_id AND m.user_id = k.created_by"
+                    " LEFT JOIN users u ON u.id = k.created_by WHERE k.id = :id"
                 ),
                 {"id": row.key_id},
             ).first()
-            if k is None or k.role is None:
-                raise UnauthenticatedError("This API key is invalid, expired or revoked.")
+            if k is None or k.role is None or k.disabled_at is not None:
+                raise InactiveApiKeyError(log_as)
             s.execute(
                 text(
                     "UPDATE api_keys SET last_used_at = now() WHERE id = :id"

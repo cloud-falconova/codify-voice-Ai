@@ -94,11 +94,40 @@ def auth(token: str) -> dict[str, str]:
     return {"authorization": f"Bearer {token}"}
 
 
-def signup(c: TestClient, email: str, *, workspace: str = "Acme Workspace") -> None:
+_SUPER: Engine | None = None
+
+
+def _super_engine() -> Engine:
+    global _SUPER  # noqa: PLW0603 - one inspection engine for helpers
+    if _SUPER is None:
+        url = os.environ.get("CODIFY_TEST_SUPERUSER_URL", "")
+        if not url:
+            pytest.skip("CODIFY_TEST_SUPERUSER_URL not set")
+        from codify_core.db.engine import make_engine
+
+        _SUPER = make_engine(url, pool_size=1)
+    return _SUPER
+
+
+def request_signup(
+    c: TestClient, email: str, *, workspace: str = "Acme Workspace", password: str = PW
+) -> None:
     r = c.post(
-        "/v1/auth/signup", json={"name": "Priya", "email": email, "password": PW, "workspace_name": workspace}
+        "/v1/auth/signup",
+        json={"name": "Priya", "email": email, "password": password, "workspace_name": workspace},
     )
     assert r.status_code == 202, r.text
+
+
+def activation_token(email: str) -> str:
+    return link_token(last_email(_super_engine(), email, "signup_verify")["url"])
+
+
+def signup(c: TestClient, email: str, *, workspace: str = "Acme Workspace") -> None:
+    """Sign up and open the activation link, as a real user does."""
+    request_signup(c, email, workspace=workspace)
+    r = c.post("/v1/auth/signup/activate", json={"token": activation_token(email)})
+    assert r.status_code == 200, r.text
 
 
 def login(c: TestClient, email: str, password: str = PW) -> dict[str, Any]:
@@ -141,7 +170,13 @@ def link_token(url: str) -> str:
 
 
 def enable_mfa(c: TestClient, access: str) -> tuple[str, list[str]]:
-    e = c.post("/v1/me/mfa/enroll", headers=auth(access))
+    assert (
+        c.post(
+            "/v1/me/mfa/enroll", headers=auth(access), json={"password": "wrong password here"}
+        ).status_code
+        == 401
+    )
+    e = c.post("/v1/me/mfa/enroll", headers=auth(access), json={"password": PW})
     assert e.status_code == 200, e.text
     secret = e.json()["secret"]
     a = c.post(
@@ -162,12 +197,16 @@ def test_signup_and_login_do_not_enumerate_accounts(
     email = addr()
     body = {"name": "A", "email": email, "password": PW, "workspace_name": "Acme"}
     first = client.post("/v1/auth/signup", json=body)
+    # Nothing exists until the link is opened: signing in looks exactly like an unknown account.
+    pending = client.post("/v1/auth/login", json={"email": email, "password": PW})
+    assert pending.status_code == 401 and pending.json()["error"]["code"] == "invalid_credentials"
+    assert client.post("/v1/auth/signup/activate", json={"token": activation_token(email)}).status_code == 200
+    login(client, email)
     second = client.post("/v1/auth/signup", json={**body, "password": "another long passphrase"})
     assert first.status_code == second.status_code == 202
     assert first.json() == second.json()
     assert last_email(super_engine, email, "signup_existing")["url"] == "https://app.test/login"
-    # The second signup did not change the password.
-    login(client, email)
+    login(client, email)  # the second signup did not change the password
 
     wrong = client.post("/v1/auth/login", json={"email": email, "password": "wrong password here"})
     nobody = client.post("/v1/auth/login", json={"email": addr(), "password": "wrong password here"})
@@ -182,6 +221,40 @@ def test_signup_and_login_do_not_enumerate_accounts(
     extra = client.post("/v1/auth/signup", json={**body, "email": addr(), "role": "owner"})
     assert extra.status_code == 400
     assert PW not in caplog.text and email not in caplog.text
+
+
+def test_activation_links_are_single_use_and_the_first_wins(client: TestClient, super_engine: Engine) -> None:
+    email = addr()
+    request_signup(client, email, workspace="First")
+    first = activation_token(email)
+    request_signup(client, email, workspace="Second", password="a different long passphrase")
+    second = activation_token(email)
+    assert first != second
+    assert client.post("/v1/auth/signup/activate", json={"token": second}).status_code == 200
+    reuse = client.post("/v1/auth/signup/activate", json={"token": second})
+    other = client.post("/v1/auth/signup/activate", json={"token": first})
+    assert reuse.status_code == other.status_code == 400
+    assert other.json()["error"]["code"] == "invalid_token"
+    t = login(client, email, "a different long passphrase")
+    assert me(client, t["access_token"])["workspace"]["name"] == "Second"
+    with super_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE codify.pending_signups SET expires_at = now() - interval '1 second' WHERE email_norm = :e"
+            ),
+            {"e": email},
+        )
+    late = addr()
+    request_signup(client, late)
+    token = activation_token(late)
+    with super_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE codify.pending_signups SET expires_at = now() - interval '1 second' WHERE email_norm = :e"
+            ),
+            {"e": late},
+        )
+    assert client.post("/v1/auth/signup/activate", json={"token": token}).status_code == 400
 
 
 def test_login_rate_limit_and_redis_outage_fail_closed(
@@ -219,15 +292,21 @@ def test_session_lifecycle_refresh_rotation_and_reuse_detection(client: TestClie
     assert client.post("/v1/auth/refresh", json={"refresh_token": t2["refresh_token"]}).status_code == 401
 
 
-def test_refresh_reuse_inside_grace_window_is_not_a_theft_signal(
+def test_refresh_retry_inside_grace_window_gets_the_same_successor(
     app_engine: Engine, factory: sessionmaker[Session], rclient: redis.Redis
 ) -> None:
     c = make_client(app_engine, make_identity(factory, rclient, refresh_reuse_grace_seconds=30))
     _, t1 = new_user(c)
-    assert c.post("/v1/auth/refresh", json={"refresh_token": t1["refresh_token"]}).status_code == 200
+    first = c.post("/v1/auth/refresh", json={"refresh_token": t1["refresh_token"]})
+    assert first.status_code == 200
+    # A parallel request or a lost response retries with the old token: same successor, no logout.
     again = c.post("/v1/auth/refresh", json={"refresh_token": t1["refresh_token"]})
-    assert again.status_code == 409 and again.json()["error"]["code"] == "refresh_in_progress"
-    me(c, t1["access_token"])  # session not revoked
+    assert again.status_code == 200, again.text
+    assert again.json()["refresh_token"] == first.json()["refresh_token"]
+    me(c, again.json()["access_token"])
+    # The successor keeps rotating normally.
+    third = c.post("/v1/auth/refresh", json={"refresh_token": first.json()["refresh_token"]})
+    assert third.status_code == 200 and third.json()["refresh_token"] != first.json()["refresh_token"]
 
 
 def test_logout_revokes_immediately_and_logout_all_revokes_every_session(client: TestClient) -> None:
@@ -865,3 +944,91 @@ def test_workspace_search_is_scoped_escaped_and_permissioned(client: TestClient)
     assert client.get("/v1/workspace/search", headers=ah, params={"q": "%%"}).json() == []
     assert client.get("/v1/workspace/search", headers=ah, params={"q": "__"}).json() == []
     assert client.get("/v1/workspace/search", headers=ah, params={"q": "x" * 81}).status_code == 400
+
+
+def test_turning_mfa_on_ends_password_only_sessions(client: TestClient) -> None:
+    email, a = new_user(client)
+    b = login(client, email)
+    enable_mfa(client, a["access_token"])
+    me(client, a["access_token"])  # the session that enrolled is now an MFA session
+    assert client.get("/v1/me", headers=auth(b["access_token"])).status_code == 401
+    assert client.post("/v1/auth/refresh", json={"refresh_token": b["refresh_token"]}).status_code == 401
+
+
+def test_recovery_codes_unlock_disable_and_regenerate_without_the_device(client: TestClient) -> None:
+    email, t = new_user(client)
+    _, codes = enable_mfa(client, t["access_token"])
+    h = auth(t["access_token"])
+    both = client.post(
+        "/v1/me/mfa/recovery-codes", headers=h, json={"code": "123456", "recovery_code": codes[0]}
+    )
+    assert both.status_code == 400
+    fresh = client.post("/v1/me/mfa/recovery-codes", headers=h, json={"recovery_code": codes[0]})
+    assert fresh.status_code == 200, fresh.text
+    new_codes = fresh.json()["recovery_codes"]
+    assert set(new_codes).isdisjoint(codes)
+    old = client.post("/v1/me/mfa/disable", headers=h, json={"password": PW, "recovery_code": codes[1]})
+    assert old.status_code == 401 and old.json()["error"]["code"] == "invalid_code"  # old set is gone
+    off = client.post("/v1/me/mfa/disable", headers=h, json={"password": PW, "recovery_code": new_codes[0]})
+    assert off.status_code == 200, off.text
+    assert client.post("/v1/auth/login", json={"email": email, "password": PW}).json()["status"] == "ok"
+
+
+def test_removing_a_member_revokes_their_keys_and_failed_key_calls_are_logged(
+    client: TestClient, super_engine: Engine
+) -> None:
+    _, owner = new_user(client, workspace="Keys team")
+    oh = auth(owner["access_token"])
+    admin_email = addr()
+    client.post("/v1/workspace/invitations", headers=oh, json={"email": admin_email, "role": "admin"})
+    token = link_token(last_email(super_engine, admin_email, "invitation")["url"])
+    signup(client, admin_email)
+    at = login(client, admin_email)
+    ah = auth(
+        client.post("/v1/invitations/accept", headers=auth(at["access_token"]), json={"token": token}).json()[
+            "access_token"
+        ]
+    )
+    key = client.post("/v1/workspace/api-keys", headers=ah, json={"name": "Admin key"}).json()
+    kh = auth(key["token"])
+    assert client.get("/v1/workspace", headers=kh).status_code == 200
+    admin_id = next(
+        m["user_id"] for m in client.get("/v1/workspace/members", headers=oh).json() if m["role"] == "admin"
+    )
+    assert client.delete(f"/v1/workspace/members/{admin_id}", headers=oh).status_code == 200
+    assert client.get("/v1/workspace", headers=kh).status_code == 401
+    listed = {k["id"]: k for k in client.get("/v1/workspace/api-keys", headers=oh).json()}
+    assert listed[key["id"]]["revoked_at"] is not None
+    with super_engine.connect() as conn:
+        statuses = [
+            r.status
+            for r in conn.execute(
+                text("SELECT status FROM codify.api_request_log WHERE key_id = :k ORDER BY id"),
+                {"k": key["id"]},
+            )
+        ]
+    assert statuses == [200, 401]
+
+
+def test_worker_only_functions_are_not_callable_by_the_api_role(app_engine: Engine) -> None:
+    worker_url = os.environ.get("CODIFY_TEST_WORKER_URL", "")
+    if not worker_url:
+        pytest.skip("CODIFY_TEST_WORKER_URL not set")
+    from codify_core.db.engine import make_engine
+
+    with app_engine.connect() as conn:
+        for sql in (
+            "SELECT * FROM email_claim(1)",
+            "SELECT * FROM vault_stale_totp('x', 1)",
+            "SELECT count(*) FROM pending_signups",
+        ):
+            with pytest.raises(DBAPIError, match="permission denied"):
+                conn.execute(text(sql))
+            conn.rollback()
+    worker = make_engine(worker_url, pool_size=1)
+    try:
+        with worker.connect() as conn:
+            conn.execute(text("SELECT * FROM vault_stale_totp('x', 1)")).all()
+            conn.rollback()
+    finally:
+        worker.dispose()

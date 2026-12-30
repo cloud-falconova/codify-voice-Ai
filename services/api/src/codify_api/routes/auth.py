@@ -9,6 +9,7 @@ from codify_api.deps import ActorDep, ClientIp, IdentityDep, UserAgent
 from codify_api.schemas import (
     Accepted,
     AccessTokenOut,
+    ActivateIn,
     Done,
     LoginIn,
     LoginOut,
@@ -25,7 +26,7 @@ from codify_core.identity.service import Tokens
 
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
 
-SIGNUP_MESSAGE = "If this email can be used, your account is ready. Sign in to continue."
+SIGNUP_MESSAGE = "Check your email for a link to activate your account. It expires in 24 hours."
 RESET_MESSAGE = "If an account uses this email, we've sent a reset link. It expires in 30 minutes."
 
 
@@ -49,6 +50,12 @@ async def signup(body: SignupIn, idn: IdentityDep, ip: ClientIp) -> Accepted:
         client_ip=ip,
     )
     return Accepted(message=SIGNUP_MESSAGE)
+
+
+@router.post("/signup/activate", response_model=Done)
+async def activate(body: ActivateIn, idn: IdentityDep) -> Done:
+    await run_in_threadpool(idn.activate_signup, body.token)
+    return Done()
 
 
 @router.post("/login", response_model=LoginOut)

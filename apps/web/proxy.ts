@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { call, type Schemas } from '@/server/api';
 import {
+  ACTIVATE_COOKIE,
   INVITE_COOKIE,
   RESET_COOKIE,
   SESSION_COOKIE,
@@ -17,6 +18,7 @@ const REFRESH_EARLY_MS = 60_000;
 const HANDOFF: Record<string, { cookie: string; maxAge: number }> = {
   '/reset-password': { cookie: RESET_COOKIE, maxAge: 30 * 60 },
   '/invite': { cookie: INVITE_COOKIE, maxAge: 24 * 3600 },
+  '/activate': { cookie: ACTIVATE_COOKIE, maxAge: 24 * 3600 },
 };
 
 /**

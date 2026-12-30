@@ -1,7 +1,8 @@
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { logoutAction, switchWorkspaceAction } from '@/server/actions/auth';
 import type { Schemas } from '@/server/api';
-import { authed, csrfFor, loadMe, requireSession } from '@/server/auth';
+import { authed, csrfFor, requireSession, type Me } from '@/server/auth';
 import { Footer } from '@/ui/Footer';
 import { Icon } from '@/ui/Icon';
 import { Shell } from '@/ui/Shell';
@@ -18,11 +19,32 @@ const ROLE_LABEL: Record<string, string> = {
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const session = await requireSession();
   // Independent reads in parallel (no request waterfall).
-  const [me, shell] = await Promise.all([
-    loadMe(session),
+  const [profile, shell] = await Promise.all([
+    authed<Me>('GET', '/v1/me', session),
     authed<Schemas['PreferenceOut']>('GET', '/v1/workspace/preferences/shell', session),
   ]);
   const csrf = csrfFor(session);
+  if (!profile.ok) {
+    // The shell needs the profile; without it, show a recoverable page instead of the global error.
+    return (
+      <main id="main" className="state state-center" role="alert">
+        <h1>Your workspace didn&apos;t load</h1>
+        <p className="muted">{profile.error.message} Your data is unchanged.</p>
+        <div className="row">
+          <Link className="btn" href="/app">
+            Try again
+          </Link>
+          <form action={logoutAction}>
+            <input type="hidden" name="csrf" value={csrf} />
+            <button type="submit" className="btn btn-secondary">
+              Sign out
+            </button>
+          </form>
+        </div>
+      </main>
+    );
+  }
+  const me = profile.data;
   const sidebar = shell.ok && shell.data.value?.sidebar === 'collapsed' ? 'collapsed' : 'expanded';
   const topbar = (
     <>

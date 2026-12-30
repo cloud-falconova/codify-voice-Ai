@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { formatDate } from '@/lib/format';
 import type { Metadata } from 'next';
 import {
@@ -46,7 +47,13 @@ export default async function DevelopersPage() {
       />
       <section className="card" aria-labelledby="new-key-h">
         <h2 id="new-key-h">Create an API key</h2>
-        <ActionForm action={createApiKeyAction} csrf={csrf} submit="Create key" label="Create key">
+        <ActionForm
+          action={createApiKeyAction}
+          hidden={{ idem: randomUUID() }}
+          csrf={csrf}
+          submit="Create key"
+          label="Create key"
+        >
           <Field name="name" label="Key name" maxLength={60} autoComplete="off" />
           <fieldset className="field">
             <legend>Permissions</legend>
@@ -96,10 +103,17 @@ export default async function DevelopersPage() {
                   <br />
                   <span className="muted">
                     {k.scopes.join(', ')} ·{' '}
-                    {k.revoked_at ? 'Revoked' : `Expires ${formatDate(k.expires_at)}`}
+                    {k.state === 'revoked'
+                      ? 'Revoked'
+                      : k.state === 'expired'
+                        ? `Expired ${formatDate(k.expires_at)}`
+                        : `Expires ${formatDate(k.expires_at)}`}
                   </span>
                 </span>
-                {k.revoked_at ? null : (
+                {k.state === 'expired' ? (
+                  <span className="badge badge-warn">Expired · create a new key</span>
+                ) : null}
+                {k.state !== 'active' ? null : (
                   <span className="row">
                     <ActionForm
                       action={rotateApiKeyAction}

@@ -118,6 +118,7 @@ export const SESSION_COOKIE = `${prefix}cv_session`;
 export const MFA_COOKIE = `${prefix}cv_mfa`;
 export const RESET_COOKIE = `${prefix}cv_reset`;
 export const INVITE_COOKIE = `${prefix}cv_invite`;
+export const ACTIVATE_COOKIE = `${prefix}cv_activate`;
 
 export function cookieOptions(maxAgeSeconds: number) {
   return {

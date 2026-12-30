@@ -47,10 +47,11 @@ export async function call<T>(
   if (opts.token) headers.authorization = `Bearer ${opts.token}`;
   if (opts.idempotencyKey) headers['idempotency-key'] = opts.idempotencyKey;
   if (opts.userAgent) headers['user-agent'] = opts.userAgent.slice(0, 300);
+  // Every BFF call proves itself; the client address is only added when a trusted proxy supplied it.
   const secret = process.env.CODIFY_BFF_SHARED_SECRET;
-  if (secret && opts.clientIp) {
+  if (secret) {
     headers['x-codify-bff'] = secret;
-    headers['x-codify-client-ip'] = opts.clientIp;
+    if (opts.clientIp) headers['x-codify-client-ip'] = opts.clientIp;
   }
   let res: Response;
   try {

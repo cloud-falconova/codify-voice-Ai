@@ -69,13 +69,14 @@ def search(idn: Identity, p: Principal, query: str) -> list[dict[str, Any]]:
         if can(p.role, "developers.read"):
             for r in s.execute(
                 text(
-                    "SELECT id, name, prefix, revoked_at FROM api_keys WHERE org_id = :o"
+                    "SELECT id, name, prefix, revoked_at, expires_at <= now() AS expired FROM api_keys"
+                    " WHERE org_id = :o"
                     " AND (lower(name) LIKE :q ESCAPE '\\' OR prefix LIKE :q ESCAPE '\\')"
                     " ORDER BY created_at DESC LIMIT :n"
                 ),
                 {"o": p.org_id, "q": pattern, "n": LIMIT},
             ):
-                state = "revoked" if r.revoked_at else "active"
+                state = "revoked" if r.revoked_at else "expired" if r.expired else "active"
                 results.append(
                     {
                         "type": "api_key",

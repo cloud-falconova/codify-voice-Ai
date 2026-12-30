@@ -14,7 +14,7 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-Template = Literal["password_reset", "signup_existing", "invitation"]
+Template = Literal["password_reset", "signup_existing", "signup_verify", "invitation"]
 
 
 def enqueue(session: Session, *, to: str, template: Template, params: dict[str, Any]) -> None:
@@ -41,6 +41,13 @@ def render(template: str, params: dict[str, Any]) -> Rendered:
             "Someone asked to reset the password for this account.\n\n"
             f"Reset it here (the link works once and expires in 30 minutes):\n{params['url']}\n\n"
             "If this wasn't you, ignore this email. Your password has not changed.\n",
+        )
+    if template == "signup_verify":
+        return Rendered(
+            "Activate your Codify Voice account",
+            "Someone started creating a Codify Voice account with this email address.\n\n"
+            f"Activate it here (the link works once and expires in 24 hours):\n{params['url']}\n\n"
+            "If this wasn't you, ignore this email. No account is created without this link.\n",
         )
     if template == "signup_existing":
         return Rendered(

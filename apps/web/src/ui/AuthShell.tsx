@@ -63,7 +63,8 @@ export function AuthShell({
 }
 
 const NOTICES: Record<string, string> = {
-  signup: 'If that email can be used, your account is ready. Sign in to continue.',
+  signup: 'Check your email for a link to activate your account. It expires in 24 hours.',
+  activated: 'Your account is active. Sign in to continue.',
   signed_out: 'You have signed out.',
   signed_out_all: 'You have signed out on every device.',
   reset_done: 'Your password was changed. Sign in with the new password.',

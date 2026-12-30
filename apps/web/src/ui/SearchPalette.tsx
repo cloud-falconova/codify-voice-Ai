@@ -105,10 +105,10 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
     res.term === term ? res : { term, status: searching ? 'loading' : 'idle', records: [] };
   const status = current.status;
   const results = searching ? [...pages, ...current.records] : pages;
-  const go = (r: Result | undefined) => {
-    if (!r) return;
-    onClose();
-    router.push(r.href);
+  // Keyboard selection activates the real link, so navigation behaves exactly like a click
+  // (including the dashboard's unsaved-changes guard).
+  const go = (index: number) => {
+    document.getElementById(`${listId}-${index}`)?.click();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -120,7 +120,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
       setActive((i) => Math.max(i - 1, 0));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      go(results[active]);
+      if (results[active]) go(active);
     }
   };
 
@@ -207,10 +207,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
                 aria-selected={i === active}
                 className="result"
                 href={r.href}
-                onClick={(e) => {
-                  e.preventDefault();
-                  go(r);
-                }}
+                onClick={onClose}
                 onMouseEnter={() => setActive(i)}
               >
                 <Icon name={GROUP[r.type].icon} />

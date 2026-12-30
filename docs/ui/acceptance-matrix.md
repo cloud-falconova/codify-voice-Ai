@@ -21,7 +21,8 @@ Pixel 7, small 360, Firefox 1280, WebKit iPhone 13; no API), `J` = `tests/e2e-st
 | `/` | Brand, status card, phases card, CTA links, footer | Sign in / Create account links | API ready / not configured / not ready; simulated badges | `GET /readyz` (server) | S: CSP nonce, axe, overflow, console errors |
 | `/login` | AuthShell (charcoal panel, form card), Field ×2, submit, notices, footer | Submit, keyboard-only sign-in, forgot link | idle, focus, pending (button text "Working…"), generic error, rate limited (429), expired / signed out / reset notices, already signed in → `/app` | `POST /v1/auth/login` | S: axe ×7 viewports, keyboard; J: success, wrong password; P: no enumeration, rate limit, 503 when Redis down |
 | `/login/verify` | Code or recovery-code field, method switch link | Verify, switch method | invalid code (field error), replay rejected, challenge expired → `/login?notice=expired`, rate limited | `POST /v1/auth/mfa/verify` | J; P: single use per step, recovery single use, challenge single use, rate limit |
-| `/signup` | Name, email, password (hint), workspace fields | Create account | validation per field (input preserved, password never echoed), duplicate email → same response | `POST /v1/auth/signup` | S, J; P: no enumeration, weak password |
+| `/signup` | Name, email, password (hint), workspace fields | Create account | validation per field (input preserved, password never echoed), same response for new and existing addresses, "check your email" notice | `POST /v1/auth/signup` | S, J; P: no enumeration, weak password |
+| `/activate` | Activate card | Activate account | link handed off to an HttpOnly cookie, invalid/expired/used link, first activation for an address wins | `POST /v1/auth/signup/activate` | J (via Mailpit); P: single use, first wins, expiry |
 | `/forgot-password` | Email field | Send link | sent notice identical for known/unknown | `POST /v1/auth/password-reset/request` | S, J; P |
 | `/reset-password` | Password field | Change password | link handed off from URL to HttpOnly cookie (303), invalid/expired link, weak password keeps link valid | `POST /v1/auth/password-reset/confirm` | S: token handoff; J; P: single use, newest only, expiry, sessions revoked, MFA kept |
 | `/invite` | Accept card or sign-in/up choice | Accept | no/expired link, signed out, wrong email (403), accepted → `/app?notice=joined` | `POST /v1/invitations/accept` | J; P |
@@ -69,3 +70,10 @@ campaigns, contacts (phase 4); conversations, leads, performance, billing, webho
 support (phase 5); public marketing site (phase 5b); platform admin, finance, notifications,
 model routing, operations agent, integrations (phases 8–12). The dashboard catalog lists their
 widgets as "Arrives with …" only.
+
+## Known limitations (tracked)
+
+- The browser Back button is not intercepted by the dashboard's unsaved-changes guard; in-app links,
+  the search palette, the workspace switcher, sign out, reload and tab close are.
+- Per-IP rate limits for browser traffic need `CODIFY_TRUSTED_PROXY_HOPS` set to the number of
+  trusted proxies in front of the web app. With the default 0 only per-account limits apply.

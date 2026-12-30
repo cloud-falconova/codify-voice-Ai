@@ -20,23 +20,28 @@ export function CountUp({ value, format }: { value: number; format: (n: number) 
   );
   // Client-mounted widgets start at 0; hydrated ones show the server-rendered final value.
   const [shown, setShown] = useState(() => (clientMounted ? 0 : value));
-  const from = useRef<number>(clientMounted ? 0 : value);
+  // What is currently on screen. Animations start from here, so an interrupted or replayed effect
+  // (React Strict Mode runs effects twice in development) resumes instead of sticking.
+  const onScreen = useRef<number>(clientMounted ? 0 : value);
 
   useLayoutEffect(() => {
-    const start = from.current;
-    from.current = value;
+    const start = onScreen.current;
     if (start === value) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let frame = 0;
+    const show = (n: number) => {
+      onScreen.current = n;
+      setShown(n);
+    };
     if (reduce) {
-      frame = requestAnimationFrame(() => setShown(value));
+      frame = requestAnimationFrame(() => show(value));
       return () => cancelAnimationFrame(frame);
     }
     const began = performance.now();
     const tick = (now: number) => {
       const t = Math.min(1, (now - began) / 600);
       const eased = 1 - Math.pow(1 - t, 3);
-      setShown(Math.round(start + (value - start) * eased));
+      show(Math.round(start + (value - start) * eased));
       if (t < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);

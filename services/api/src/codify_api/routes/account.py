@@ -16,10 +16,19 @@ from codify_api.schemas import (
     EnrollmentOut,
     MeOut,
     MfaDisableIn,
+    PasswordIn,
     RecoveryCodesOut,
+    SecondFactorIn,
     SessionOut,
 )
 from codify_core.identity import account
+from codify_core.identity.errors import FieldError
+
+
+def _one_factor(code: str | None, recovery_code: str | None) -> None:
+    if bool(code) == bool(recovery_code):
+        raise FieldError("code", "Enter the 6-digit code or one recovery code.")
+
 
 router = APIRouter(prefix="/v1/me", tags=["account"])
 
@@ -47,8 +56,8 @@ async def create_workspace(body: CreateOrgIn, a: ActorDep, idn: IdentityDep) -> 
 
 
 @router.post("/mfa/enroll", response_model=EnrollmentOut)
-async def mfa_enroll(a: ActorDep, idn: IdentityDep) -> EnrollmentOut:
-    e = await run_in_threadpool(account.begin_mfa, idn, a)
+async def mfa_enroll(body: PasswordIn, a: ActorDep, idn: IdentityDep) -> EnrollmentOut:
+    e = await run_in_threadpool(lambda: account.begin_mfa(idn, a, password=body.password))
     return EnrollmentOut(secret=e.secret, otpauth_uri=e.otpauth_uri)
 
 
@@ -59,11 +68,19 @@ async def mfa_activate(body: CodeIn, a: ActorDep, idn: IdentityDep) -> RecoveryC
 
 @router.post("/mfa/disable", response_model=Done)
 async def mfa_disable(body: MfaDisableIn, a: ActorDep, idn: IdentityDep) -> Done:
-    await run_in_threadpool(lambda: account.disable_mfa(idn, a, password=body.password, code=body.code))
+    _one_factor(body.code, body.recovery_code)
+    await run_in_threadpool(
+        lambda: account.disable_mfa(
+            idn, a, password=body.password, code=body.code, recovery_code=body.recovery_code
+        )
+    )
     return Done()
 
 
 @router.post("/mfa/recovery-codes", response_model=RecoveryCodesOut)
-async def mfa_recovery_codes(body: CodeIn, a: ActorDep, idn: IdentityDep) -> RecoveryCodesOut:
-    codes = await run_in_threadpool(account.regenerate_recovery_codes, idn, a, body.code)
+async def mfa_recovery_codes(body: SecondFactorIn, a: ActorDep, idn: IdentityDep) -> RecoveryCodesOut:
+    _one_factor(body.code, body.recovery_code)
+    codes = await run_in_threadpool(
+        lambda: account.regenerate_recovery_codes(idn, a, code=body.code, recovery_code=body.recovery_code)
+    )
     return RecoveryCodesOut(recovery_codes=codes)

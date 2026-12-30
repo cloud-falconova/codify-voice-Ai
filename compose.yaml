@@ -22,6 +22,7 @@ services:
       CODIFY_OWNER_PASSWORD: ${CODIFY_OWNER_PASSWORD:?set in .env}
       CODIFY_APP_PASSWORD: ${CODIFY_APP_PASSWORD:?set in .env}
       CODIFY_OPS_PASSWORD: ${CODIFY_OPS_PASSWORD:?set in .env}
+      CODIFY_WORKER_PASSWORD: ${CODIFY_WORKER_PASSWORD:?set in .env}
     volumes:
       - ./deploy/postgres/bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
       - pgdata:/var/lib/postgresql/data
@@ -78,7 +79,10 @@ services:
   worker:
     build: { context: ., dockerfile: deploy/docker/python.Dockerfile, args: { PACKAGE: codify-worker } }
     image: codify/python-worker:dev
-    environment: *python-env
+    environment:
+      <<: *python-env
+      # Workers use their own role: it inherits the app role and adds the delivery functions.
+      CODIFY_DATABASE_URL: postgresql+psycopg://codify_worker:${CODIFY_WORKER_PASSWORD:?set in .env}@postgres:5432/codify
     command: ["celery", "-A", "codify_worker.app", "worker", "-Q", "dispatch,delivery,ingest,maintenance", "-c", "2", "-l", "INFO"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -92,7 +96,10 @@ services:
   beat:
     image: codify/python-worker:dev
     pull_policy: never  # built locally by the sibling service
-    environment: *python-env
+    environment:
+      <<: *python-env
+      # Workers use their own role: it inherits the app role and adds the delivery functions.
+      CODIFY_DATABASE_URL: postgresql+psycopg://codify_worker:${CODIFY_WORKER_PASSWORD:?set in .env}@postgres:5432/codify
     command: ["celery", "-A", "codify_worker.app", "beat", "-l", "INFO", "--schedule", "/tmp/celerybeat-schedule"]
     depends_on:
       worker: { condition: service_healthy }

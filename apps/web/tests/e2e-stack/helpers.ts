@@ -73,6 +73,15 @@ export async function signUp(page: Page, email: string, password: string, worksp
   await page.getByLabel('Workspace name').fill(workspace);
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/login\?notice=signup$/);
+  await expect(
+    page.getByText('Check your email for a link to activate your account.'),
+  ).toBeVisible();
+  // Accounts exist only after the mailbox owner opens the emailed link.
+  const link = new URL(await linkFromEmail(email, /Activate your/));
+  await page.goto(link.pathname + link.search);
+  await expect(page).toHaveURL(/\/activate$/);
+  await page.getByRole('button', { name: 'Activate account' }).click();
+  await expect(page).toHaveURL(/\/login\?notice=activated$/);
 }
 
 export async function signIn(page: Page, email: string, password: string) {

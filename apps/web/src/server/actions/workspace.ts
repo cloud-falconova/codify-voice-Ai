@@ -9,9 +9,16 @@ import { requireActionSession } from '@/server/auth';
 
 function failed(r: ApiResult<unknown>, form: FormData): FormState {
   if (r.ok) return {};
-  if (r.status === 401) redirect('/login?notice=expired');
+  // Only an ended session goes back to sign-in; a wrong password or code is a form error.
+  if (r.status === 401 && r.error.code === 'unauthenticated') redirect('/login?notice=expired');
   const fields = fieldErrors(r.error.fields);
   return { error: r.error.message, ...(fields ? { fields } : {}), values: echo(form) };
+}
+
+/** Either the authenticator code or a recovery code, whichever the person filled in. */
+function secondFactor(form: FormData): { code: string } | { recovery_code: string } {
+  const code = text(form, 'code').replace(/\s/g, '');
+  return code ? { code } : { recovery_code: text(form, 'recovery_code').trim() };
 }
 
 function done(notice: string, extra: Partial<FormState> = {}): FormState {
@@ -98,7 +105,10 @@ export async function revokeApiKeyAction(_: FormState, form: FormData): Promise<
 
 export async function enrollMfaAction(_: FormState, form: FormData): Promise<FormState> {
   const s = await requireActionSession(form);
-  const r = await call<Schemas['EnrollmentOut']>('POST', '/v1/me/mfa/enroll', { token: s.at });
+  const r = await call<Schemas['EnrollmentOut']>('POST', '/v1/me/mfa/enroll', {
+    token: s.at,
+    body: { password: text(form, 'password') },
+  });
   if (!r.ok) return failed(r, form);
   return {
     notice: 'Add this key to your authenticator app, then enter the 6-digit code it shows.',
@@ -113,6 +123,7 @@ export async function activateMfaAction(_: FormState, form: FormData): Promise<F
     body: { code: text(form, 'code').replace(/\s/g, '') },
   });
   if (!r.ok) return { ...failed(r, form), fields: { code: r.error.message } };
+
   return done('Two-step verification is on.', { reveal: { codes: r.data.recovery_codes } });
 }
 
@@ -120,7 +131,7 @@ export async function disableMfaAction(_: FormState, form: FormData): Promise<Fo
   const s = await requireActionSession(form);
   const r = await call('POST', '/v1/me/mfa/disable', {
     token: s.at,
-    body: { password: text(form, 'password'), code: text(form, 'code').replace(/\s/g, '') },
+    body: { password: text(form, 'password'), ...secondFactor(form) },
   });
   return r.ok ? done('Two-step verification is off.') : failed(r, form);
 }
@@ -129,7 +140,7 @@ export async function regenerateCodesAction(_: FormState, form: FormData): Promi
   const s = await requireActionSession(form);
   const r = await call<Schemas['RecoveryCodesOut']>('POST', '/v1/me/mfa/recovery-codes', {
     token: s.at,
-    body: { code: text(form, 'code').replace(/\s/g, '') },
+    body: secondFactor(form),
   });
   if (!r.ok) return failed(r, form);
   return done('New recovery codes created. The old ones no longer work.', {

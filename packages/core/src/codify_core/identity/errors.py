@@ -59,3 +59,12 @@ class NoWorkspaceError(DomainError):
 
     def __init__(self) -> None:
         super().__init__("Choose or create a workspace first.")
+
+
+class InactiveApiKeyError(UnauthenticatedError):
+    """A real key that is revoked, expired, or whose creator lost access. Carries the key's identity
+    so the failed request can still be logged against its workspace."""
+
+    def __init__(self, principal: object) -> None:
+        super().__init__("This API key is invalid, expired or revoked.")
+        self.principal = principal

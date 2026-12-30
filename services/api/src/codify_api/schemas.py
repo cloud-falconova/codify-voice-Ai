@@ -89,7 +89,21 @@ class CodeIn(Strict):
 
 class MfaDisableIn(Strict):
     password: str = Password
-    code: str = Field(min_length=6, max_length=10)
+    code: str | None = Field(default=None, min_length=6, max_length=10)
+    recovery_code: str | None = Field(default=None, min_length=10, max_length=20)
+
+
+class SecondFactorIn(Strict):
+    code: str | None = Field(default=None, min_length=6, max_length=10)
+    recovery_code: str | None = Field(default=None, min_length=10, max_length=20)
+
+
+class PasswordIn(Strict):
+    password: str = Password
+
+
+class ActivateIn(Strict):
+    token: str = Field(min_length=20, max_length=200)
 
 
 class EnrollmentOut(BaseModel):
@@ -179,6 +193,7 @@ class ApiKeyOut(BaseModel):
     created_at: str | None = None
     revoked_at: str | None = None
     last_used_at: str | None = None
+    state: Literal["active", "expired", "revoked"] = "active"
     token: str | None = Field(default=None, description="Shown once. Null on list and on idempotent replay.")
 
 

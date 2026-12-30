@@ -49,6 +49,15 @@ export default async function SecurityPage() {
                 label="Current code"
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                required={false}
+                hint="From your authenticator app. Lost your phone? Use a recovery code instead."
+              />
+              <Field
+                name="recovery_code"
+                label="Or a recovery code"
+                autoComplete="off"
+                required={false}
+                maxLength={20}
               />
               <Reveal
                 name="codes"
@@ -75,6 +84,15 @@ export default async function SecurityPage() {
                 label="Current code"
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                required={false}
+                hint="From your authenticator app. Lost your phone? Use a recovery code instead."
+              />
+              <Field
+                name="recovery_code"
+                label="Or a recovery code"
+                autoComplete="off"
+                required={false}
+                maxLength={20}
               />
             </ActionForm>
           </>
@@ -90,6 +108,13 @@ export default async function SecurityPage() {
               submit="Start setup"
               label="Start setup"
             >
+              <Field
+                name="password"
+                label="Your password"
+                type="password"
+                autoComplete="current-password"
+                hint="Confirms it's you before a new authenticator is linked to your account."
+              />
               <Reveal
                 name="secret"
                 label="Setup key"

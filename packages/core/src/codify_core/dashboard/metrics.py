@@ -66,8 +66,15 @@ def _my_sessions(s: Session, p: Principal) -> dict[str, Any]:
     return {"value": _scalar(s, sql, u=p.user_id)}
 
 
+# A key only works while it is unrevoked, unexpired and its creator is still a member.
+USABLE_KEY = (
+    "k.org_id = :o AND k.revoked_at IS NULL AND k.expires_at > now() AND EXISTS ("
+    "SELECT 1 FROM memberships m WHERE m.org_id = k.org_id AND m.user_id = k.created_by)"
+)
+
+
 def _api_keys_active(s: Session, p: Principal) -> dict[str, Any]:
-    sql = "SELECT count(*) FROM api_keys WHERE org_id = :o AND revoked_at IS NULL AND expires_at > now()"
+    sql = f"SELECT count(*) FROM api_keys k WHERE {USABLE_KEY}"  # noqa: S608 - constant fragment
     return {"value": _scalar(s, sql, o=p.org_id)}
 
 
@@ -179,8 +186,8 @@ def _alerts(s: Session, p: Principal) -> dict[str, Any]:
     if can(p.role, "developers.read"):
         n = _scalar(
             s,
-            "SELECT count(*) FROM api_keys WHERE org_id = :o AND revoked_at IS NULL AND expires_at > now()"
-            " AND expires_at < now() + interval '14 days'",
+            f"SELECT count(*) FROM api_keys k WHERE {USABLE_KEY}"  # noqa: S608 - constant fragment
+            " AND k.expires_at < now() + interval '14 days'",
             o=p.org_id,
         )
         if n:

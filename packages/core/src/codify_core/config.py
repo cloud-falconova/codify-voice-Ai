@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     rl_signup_per_ip: int = 20
     rl_reset_per_account: int = 3
     rl_mfa_per_user: int = 5
+    # Cumulative cap on wrong second-factor attempts per account per day (sign-in).
+    rl_mfa_per_user_day: int = 20
+    # Number of trusted reverse proxies in front of the web BFF. 0 means X-Forwarded-For is not
+    # trusted and per-IP limits are not applied to BFF traffic (per-account limits still are).
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=5)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     version: str = "0.2.0"
 

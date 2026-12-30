@@ -108,8 +108,9 @@ def list_keys(idn: Identity, p: Principal) -> list[dict[str, Any]]:
     with _tx(idn, p) as s:
         rows = s.execute(
             text(
-                "SELECT id, name, prefix, scopes, created_at, expires_at, revoked_at, last_used_at"
-                " FROM api_keys WHERE org_id = :o ORDER BY created_at DESC"
+                "SELECT id, name, prefix, scopes, created_at, expires_at, revoked_at, last_used_at,"
+                " CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at <= now() THEN 'expired'"
+                " ELSE 'active' END AS state FROM api_keys WHERE org_id = :o ORDER BY created_at DESC"
             ),
             {"o": p.org_id},
         ).all()
@@ -123,6 +124,7 @@ def list_keys(idn: Identity, p: Principal) -> list[dict[str, Any]]:
             "expires_at": r.expires_at.isoformat(),
             "revoked_at": r.revoked_at.isoformat() if r.revoked_at else None,
             "last_used_at": r.last_used_at.isoformat() if r.last_used_at else None,
+            "state": r.state,
         }
         for r in rows
     ]

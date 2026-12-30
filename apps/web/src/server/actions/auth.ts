@@ -13,6 +13,7 @@ import {
   setSession,
 } from '@/server/auth';
 import {
+  ACTIVATE_COOKIE,
   INVITE_COOKIE,
   MFA_COOKIE,
   RESET_COOKIE,
@@ -38,6 +39,16 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
     return { error: r.error.message, ...(fields ? { fields } : {}), values: echo(form) };
   }
   redirect('/login?notice=signup');
+}
+
+export async function activateAccountAction(_: FormState): Promise<FormState> {
+  const jar = await cookies();
+  const token = jar.get(ACTIVATE_COOKIE)?.value;
+  if (!token) return { error: 'This activation link is invalid or has expired.' };
+  const r = await call('POST', '/v1/auth/signup/activate', { body: { token } });
+  if (!r.ok) return { error: r.error.message };
+  jar.delete(ACTIVATE_COOKIE);
+  redirect('/login?notice=activated');
 }
 
 export async function loginAction(_: FormState, form: FormData): Promise<FormState> {

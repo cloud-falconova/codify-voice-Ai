@@ -137,12 +137,14 @@ jobs:
       CODIFY_OWNER_PASSWORD: ci-owner
       CODIFY_APP_PASSWORD: ci-app
       CODIFY_OPS_PASSWORD: ci-ops
+      CODIFY_WORKER_PASSWORD: ci-worker
       CODIFY_ENV: test
       CODIFY_DATABASE_URL: postgresql+psycopg://codify_app:ci-app@localhost:5432/codify
       CODIFY_MIGRATIONS_DATABASE_URL: postgresql+psycopg://codify_owner:ci-owner@localhost:5432/codify
       CODIFY_REDIS_URL: redis://localhost:6379/0
       CODIFY_TEST_SUPERUSER_URL: postgresql+psycopg://postgres:ci-superuser@localhost:5432/codify
       CODIFY_TEST_OPS_URL: postgresql+psycopg://codify_ops:ci-ops@localhost:5432/codify
+      CODIFY_TEST_WORKER_URL: postgresql+psycopg://codify_worker:ci-worker@localhost:5432/codify
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -229,7 +231,7 @@ jobs:
           persist-credentials: false
       - name: Local-only credentials
         run: |
-          for v in POSTGRES_SUPERUSER_PASSWORD CODIFY_OWNER_PASSWORD CODIFY_APP_PASSWORD CODIFY_OPS_PASSWORD; do
+          for v in POSTGRES_SUPERUSER_PASSWORD CODIFY_OWNER_PASSWORD CODIFY_APP_PASSWORD CODIFY_OPS_PASSWORD CODIFY_WORKER_PASSWORD; do
             echo "$v=$(openssl rand -hex 16)" >> .env; done
           echo "CODIFY_ENV=test" >> .env
           k() { openssl rand -base64 32 | tr '+/' '-_' | tr -d '='; }

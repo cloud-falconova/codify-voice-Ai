@@ -119,10 +119,33 @@ def _check_code(
     return step
 
 
-def begin_mfa(idn: Identity, actor: Actor) -> Enrollment:
+def _second_factor(
+    idn: Identity, s: Session, user_id: uuid.UUID, u: Any, code: str | None, recovery: str | None
+) -> None:
+    """A current authenticator code, or one unused recovery code (for people who lost their device)."""
+    if code:
+        _check_code(idn, s, user_id, u.mfa_totp_secret, u.mfa_last_step, code)
+        return
+    if recovery and idn.consume_recovery_code(s, user_id, recovery):
+        return
+    raise InvalidCodeError()
+
+
+def _manage_limit(idn: Identity, actor: Actor) -> None:
+    # Separate from the sign-in bucket, so failed sign-in attempts cannot lock the owner out of
+    # managing their own second factor (and vice versa).
+    idn.limiter.hit_id("mfa_manage", actor.user_id, limit=idn.settings.rl_mfa_per_user, window_seconds=300)
+
+
+def begin_mfa(idn: Identity, actor: Actor, *, password: str) -> Enrollment:
+    """Starting enrolment needs the account password, so a borrowed session cannot attach an
+    attacker's authenticator."""
+    _manage_limit(idn, actor)
     secret = totp.new_secret()
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
+        if not passwords.verify_password(u.password_hash, password):
+            raise InvalidCredentialsError()
         if u.mfa_totp_secret:
             raise ConflictError("Two-step verification is already on.")
         sealed = idn.vault.seal(secret.encode(), aad=totp_aad(actor.user_id))
@@ -133,7 +156,7 @@ def begin_mfa(idn: Identity, actor: Actor) -> Enrollment:
 
 
 def activate_mfa(idn: Identity, actor: Actor, code: str) -> list[str]:
-    idn.limiter.hit_id("mfa_user", actor.user_id, limit=idn.settings.rl_mfa_per_user, window_seconds=300)
+    _manage_limit(idn, actor)
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
         if u.mfa_totp_secret:
@@ -152,19 +175,29 @@ def activate_mfa(idn: Identity, actor: Actor, code: str) -> list[str]:
         s.execute(
             text("UPDATE auth_sessions SET auth_level = 'mfa' WHERE id = :sid"), {"sid": actor.session_id}
         )
+        # Sessions that only passed the password step end now; they must sign in with the new factor.
+        s.execute(
+            text(
+                "UPDATE auth_sessions SET revoked_at = now(), revoke_reason = 'mfa_enabled'"
+                " WHERE user_id = :u AND id <> :sid AND revoked_at IS NULL"
+            ),
+            {"u": actor.user_id, "sid": actor.session_id},
+        )
         audit.auth_event(s, "mfa.enabled", user_id=actor.user_id)
     return codes
 
 
-def disable_mfa(idn: Identity, actor: Actor, *, password: str, code: str) -> None:
-    idn.limiter.hit_id("mfa_user", actor.user_id, limit=idn.settings.rl_mfa_per_user, window_seconds=300)
+def disable_mfa(
+    idn: Identity, actor: Actor, *, password: str, code: str | None, recovery_code: str | None
+) -> None:
+    _manage_limit(idn, actor)
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
         if not passwords.verify_password(u.password_hash, password):
             raise InvalidCredentialsError()
         if not u.mfa_totp_secret:
             raise ConflictError("Two-step verification is already off.")
-        _check_code(idn, s, actor.user_id, u.mfa_totp_secret, u.mfa_last_step, code)
+        _second_factor(idn, s, actor.user_id, u, code, recovery_code)
         s.execute(
             text(
                 "UPDATE users SET mfa_totp_secret = NULL, mfa_pending_secret = NULL, mfa_enabled_at = NULL"
@@ -176,13 +209,15 @@ def disable_mfa(idn: Identity, actor: Actor, *, password: str, code: str) -> Non
         audit.auth_event(s, "mfa.disabled", user_id=actor.user_id)
 
 
-def regenerate_recovery_codes(idn: Identity, actor: Actor, code: str) -> list[str]:
-    idn.limiter.hit_id("mfa_user", actor.user_id, limit=idn.settings.rl_mfa_per_user, window_seconds=300)
+def regenerate_recovery_codes(
+    idn: Identity, actor: Actor, *, code: str | None, recovery_code: str | None
+) -> list[str]:
+    _manage_limit(idn, actor)
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
         if not u.mfa_totp_secret:
             raise ConflictError("Turn on two-step verification first.")
-        _check_code(idn, s, actor.user_id, u.mfa_totp_secret, u.mfa_last_step, code)
+        _second_factor(idn, s, actor.user_id, u, code, recovery_code)
         codes = _store_recovery_codes(s, actor.user_id)
         audit.auth_event(s, "mfa.recovery_codes_regenerated", user_id=actor.user_id)
     return codes

@@ -67,7 +67,13 @@ export function ActionForm({
 function Submit({ label, danger }: { label: string; danger: boolean }) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" className={danger ? 'btn btn-danger' : 'btn'} aria-disabled={pending}>
+    <button
+      type="submit"
+      className={danger ? 'btn btn-danger' : 'btn'}
+      disabled={pending}
+      aria-disabled={pending}
+      data-pending={pending}
+    >
       {pending ? 'Working…' : label}
     </button>
   );

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { formatDate } from '@/lib/format';
 import type { Metadata } from 'next';
 import {
@@ -105,7 +106,13 @@ export default async function MembersPage() {
       {owner ? (
         <section className="card" aria-labelledby="invite-h">
           <h2 id="invite-h">Invite someone</h2>
-          <ActionForm action={inviteAction} csrf={csrf} submit="Send invitation" label="Invite">
+          <ActionForm
+            action={inviteAction}
+            hidden={{ idem: randomUUID() }}
+            csrf={csrf}
+            submit="Send invitation"
+            label="Invite"
+          >
             <Field name="email" label="Email" type="email" inputMode="email" autoComplete="off" />
             <Select name="role" label="Role" options={ROLES} defaultValue="viewer" />
           </ActionForm>

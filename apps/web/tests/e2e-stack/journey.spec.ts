@@ -25,6 +25,7 @@ test('owner journey: signup, MFA, invite a teammate, API key, password reset', a
 
   // Turn on two-step verification.
   await page.getByRole('link', { name: 'Security', exact: true }).click();
+  await page.getByLabel('Your password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Start setup' }).click();
   const secret = (await page.getByTestId('reveal-secret').textContent())?.trim() ?? '';
   expect(secret).toMatch(/^[A-Z2-7]{32}$/);

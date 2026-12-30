@@ -82,7 +82,10 @@ export function Dashboard({
   } | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [guardHref, setGuardHref] = useState<string | null>(null);
+  // Where the person was going when the unsaved-changes guard stopped them.
+  const [guard, setGuard] = useState<{ href: string } | { form: HTMLFormElement } | null>(null);
+  const bypass = useRef(false);
+  const root = useRef<HTMLElement>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropId, setDropId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -118,8 +121,9 @@ export function Dashboard({
     };
   }, []);
 
-  // Unsaved-changes guard: in-app links get a choice; closing the tab gets the browser's own prompt
-  // (browsers do not allow custom dialogs on unload).
+  // Unsaved-changes guard: in-app links and forms outside the dashboard (workspace switcher, sign
+  // out) get a choice; closing or reloading the tab gets the browser's own prompt (browsers do not
+  // allow custom dialogs on unload). The browser Back button is not intercepted (see the matrix).
   useEffect(() => {
     if (!dirty) return;
     const onClick = (e: MouseEvent) => {
@@ -132,18 +136,38 @@ export function Dashboard({
         return;
       e.preventDefault();
       e.stopPropagation();
-      setGuardHref(url.pathname + url.search);
+      setGuard({ href: url.pathname + url.search });
+    };
+    const onSubmit = (e: SubmitEvent) => {
+      const form = e.target;
+      if (bypass.current || !(form instanceof HTMLFormElement) || root.current?.contains(form))
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+      setGuard({ form });
     };
     const onUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
     };
     document.addEventListener('click', onClick, true);
+    document.addEventListener('submit', onSubmit, true);
     window.addEventListener('beforeunload', onUnload);
     return () => {
       document.removeEventListener('click', onClick, true);
+      document.removeEventListener('submit', onSubmit, true);
       window.removeEventListener('beforeunload', onUnload);
     };
   }, [dirty]);
+
+  const proceed = (target: { href: string } | { form: HTMLFormElement }) => {
+    if ('href' in target) {
+      router.push(target.href);
+    } else {
+      bypass.current = true;
+      target.form.requestSubmit();
+      bypass.current = false;
+    }
+  };
 
   const startEditing = useCallback(() => {
     setDraft((d) => d ?? saved.items);
@@ -214,7 +238,7 @@ export function Dashboard({
   );
 
   return (
-    <section aria-labelledby="dash-h" className={editing ? 'stack editing' : 'stack'}>
+    <section ref={root} aria-labelledby="dash-h" className={editing ? 'stack editing' : 'stack'}>
       <div className="page-head">
         <div>
           <h1 id="dash-h">Overview</h1>
@@ -471,22 +495,22 @@ export function Dashboard({
       />
 
       <Dialog
-        open={guardHref !== null}
-        onClose={() => setGuardHref(null)}
+        open={guard !== null}
+        onClose={() => setGuard(null)}
         title="Save your layout changes?"
         footer={
           <>
-            <button type="button" className="btn btn-secondary" onClick={() => setGuardHref(null)}>
+            <button type="button" className="btn btn-secondary" onClick={() => setGuard(null)}>
               Continue editing
             </button>
             <button
               type="button"
               className="btn btn-secondary"
               onClick={() => {
-                const href = guardHref;
+                const target = guard;
                 setDraft(null);
-                setGuardHref(null);
-                if (href) router.push(href);
+                setGuard(null);
+                if (target) proceed(target);
               }}
             >
               Discard and leave
@@ -495,9 +519,9 @@ export function Dashboard({
               type="button"
               className="btn"
               onClick={() => {
-                const href = guardHref;
-                setGuardHref(null);
-                save(() => href && router.push(href));
+                const target = guard;
+                setGuard(null);
+                save(() => target && proceed(target));
               }}
             >
               Save and leave

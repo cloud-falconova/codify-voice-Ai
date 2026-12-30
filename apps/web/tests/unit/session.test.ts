@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { echo, fieldErrors, safeNext } from '../../src/lib/forms';
+import { clientIpFrom } from '../../src/lib/proxy';
 import {
   csrfToken,
   csrfValid,
@@ -74,5 +75,20 @@ describe('form helpers', () => {
     for (const bad of ['https://evil.example', '//evil.example', '/\\evil.example', '', null]) {
       expect(safeNext(bad)).toBe('/app');
     }
+  });
+});
+
+describe('client address from trusted proxies only', () => {
+  it('ignores X-Forwarded-For unless proxies are configured', () => {
+    expect(clientIpFrom('1.2.3.4', 0)).toBeUndefined();
+    expect(clientIpFrom(null, 1)).toBeUndefined();
+  });
+
+  it('takes the entry our outermost trusted proxy appended, not client-written ones', () => {
+    // The client claimed 6.6.6.6; the load balancer appended the real peer 203.0.113.9.
+    expect(clientIpFrom('6.6.6.6, 203.0.113.9', 1)).toBe('203.0.113.9');
+    expect(clientIpFrom('6.6.6.6, 203.0.113.9, 10.0.0.2', 2)).toBe('203.0.113.9');
+    expect(clientIpFrom('203.0.113.9', 2)).toBeUndefined();
+    expect(clientIpFrom('not-an-ip', 1)).toBeUndefined();
   });
 });

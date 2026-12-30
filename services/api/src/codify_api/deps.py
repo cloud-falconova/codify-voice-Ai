@@ -12,7 +12,7 @@ from typing import Annotated
 
 from fastapi import Depends, Header, Request
 
-from codify_core.identity.errors import NoWorkspaceError, UnauthenticatedError
+from codify_core.identity.errors import InactiveApiKeyError, NoWorkspaceError, UnauthenticatedError
 from codify_core.identity.rbac import ForbiddenError, Principal
 from codify_core.identity.service import Actor, Identity
 
@@ -25,18 +25,25 @@ def identity(request: Request) -> Identity:
 IdentityDep = Annotated[Identity, Depends(identity)]
 
 
-def client_ip(request: Request) -> str:
-    """The BFF may forward the browser's IP, but only when it proves itself with the shared secret."""
+def client_ip(request: Request) -> str | None:
+    """The browser's address for per-IP rate limits.
+
+    - Requests from the web BFF (proven by the shared secret) carry the address the BFF derived from
+      its trusted proxy chain; if it has none (no trusted proxy configured), return None so per-IP
+      limits are skipped rather than putting every user in one shared bucket. Per-account limits
+      always apply.
+    - Anything else is a direct API caller: use the socket peer.
+    """
     idn: Identity = request.app.state.identity
     secret = idn.settings.bff_shared_secret.get_secret_value()
     presented = request.headers.get("x-codify-bff", "")
-    forwarded = request.headers.get("x-codify-client-ip", "")
-    if secret and presented and forwarded and hmac.compare_digest(presented, secret):
-        return forwarded[:64]
-    return request.client.host if request.client else "unknown"
+    if secret and presented and hmac.compare_digest(presented, secret):
+        forwarded = request.headers.get("x-codify-client-ip", "").strip()
+        return forwarded[:64] or None
+    return request.client.host if request.client else None
 
 
-ClientIp = Annotated[str, Depends(client_ip)]
+ClientIp = Annotated[str | None, Depends(client_ip)]
 UserAgent = Annotated[str, Header(alias="user-agent")]
 
 
@@ -60,7 +67,13 @@ def actor(request: Request, idn: IdentityDep) -> Actor:
 def principal(request: Request, idn: IdentityDep) -> Principal:
     token = _bearer(request)
     if token.startswith("cvk_"):
-        p = idn.authenticate_api_key(token)
+        try:
+            p = idn.authenticate_api_key(token)
+        except InactiveApiKeyError as exc:
+            # Still log the refused request against the key's workspace (error-rate accuracy).
+            if isinstance(exc.principal, Principal):
+                request.state.principal = exc.principal
+            raise
     else:
         a = idn.authenticate_access(token)
         maybe = a.principal()

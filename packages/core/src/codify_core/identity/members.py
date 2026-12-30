@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from codify_core.db.engine import global_transaction, tenant_transaction
@@ -102,13 +103,36 @@ def remove_member(idn: Identity, p: Principal, user_id: uuid.UUID) -> None:
         s.execute(
             text("DELETE FROM memberships WHERE org_id = :o AND user_id = :u"), {"o": p.org_id, "u": user_id}
         )
+        # Keys belong to the person who made them; they must not come back if that person is re-invited.
+        keys = s.execute(
+            text(
+                "UPDATE api_keys SET revoked_at = now() WHERE org_id = :o AND created_by = :u"
+                " AND revoked_at IS NULL"
+            ),
+            {"o": p.org_id, "u": user_id},
+        )
         audit.record(
-            s, p, "member.removed", target_type="user", target_id=str(user_id), metadata={"role": current}
+            s,
+            p,
+            "member.removed",
+            target_type="user",
+            target_id=str(user_id),
+            metadata={"role": current, "api_keys_revoked": int(getattr(keys, "rowcount", 0))},
         )
 
 
 def invite(
     idn: Identity, p: Principal, *, email_addr: str, role: Role, idempotency_key: str | None = None
+) -> tuple[dict[str, Any], bool]:
+    try:
+        return _invite(idn, p, email_addr=email_addr, role=role, idempotency_key=idempotency_key)
+    except IntegrityError:
+        # Two invitations to the same address raced on the open-invitation index; the other one won.
+        raise ConflictError("An invitation to that address was just sent.") from None
+
+
+def _invite(
+    idn: Identity, p: Principal, *, email_addr: str, role: Role, idempotency_key: str | None
 ) -> tuple[dict[str, Any], bool]:
     require_user(p)
     require(p, "members.manage")
