@@ -1,13 +1,11 @@
-/** Footer copy approved in requirements v1.1 U10. The owner's name spelling is pending confirmation. */
+import { COPYRIGHT, CREDIT } from '@/lib/brand';
+
+/** Shared footer for the public site, the admin console and the customer Agent Panel. */
 export function Footer() {
-  const year = new Intl.DateTimeFormat('en-IN', {
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata',
-  }).format(new Date());
   return (
     <footer className="site-footer">
-      <p>© {year} Falconova. All rights reserved.</p>
-      <p>Developed by Jagadeesh Kakarla.</p>
+      <p>{COPYRIGHT}</p>
+      <p>{CREDIT}</p>
     </footer>
   );
 }

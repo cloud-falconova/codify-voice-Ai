@@ -54,5 +54,6 @@ release fails on any unchecked item marked **gate**.
       results.
 
 ## Footer
-- [ ] "© {year} Falconova. All rights reserved." and "Developed by Jagadeesh Kakarla." on public,
-      authentication and workspace pages; spelling of the name confirmed by the owner before release.
+- [ ] Exactly "© Falconova. All rights reserved." and "Developed by Jay Kakarla" on the public
+      website, authentication pages, the customer Agent Panel and (when built) the SaaS Admin
+      console, from `src/lib/brand.ts`. **gate**

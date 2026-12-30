@@ -59,8 +59,8 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
   `text()` with bound parameters (the Phase 1 convention) rather than ORM models; the Alembic
   baseline port of the legacy domain tables moves to the phases that use them; OpenTelemetry tracing
   moves to Phase 6 (JSON logs are in place); the dashboard catalog lists 29 later-phase widgets as
-  "arrives with …" with no data; the browser Back button is not intercepted by the unsaved-layout
-  guard (documented).
+  "arrives with …" with no data; the unsaved-layout guard covers links, forms and single Back
+  presses (multi-entry Back jumps are a documented browser limitation).
 
 ## Phase 3 — Agents, knowledge and rehearsal
 

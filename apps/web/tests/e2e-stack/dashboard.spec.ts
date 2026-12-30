@@ -141,3 +141,66 @@ test('dashboard shows exact values, edits and persists layout, guards unsaved ch
   expect(overflow).toBe(false);
   await phone.close();
 });
+
+test('browser Back asks before discarding layout edits, and behaves normally once saved', async ({
+  page,
+}) => {
+  const owner = uniqueEmail('back');
+  await signUp(page, owner, PASSWORD, 'Guntur Dental');
+  await signIn(page, owner, PASSWORD);
+  await expect(page).toHaveURL(/\/app$/);
+  const widget = (id: string) => page.locator(`[data-widget="${id}"]`);
+
+  // History: … → Members → Overview.
+  await page.getByRole('link', { name: 'Members', exact: true }).click();
+  await expect(page).toHaveURL(/\/app\/members$/);
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(page).toHaveURL(/\/app$/);
+
+  const edit = async () => {
+    await page.getByRole('button', { name: 'Widgets' }).click();
+    await page.getByRole('menuitem', { name: 'Edit layout' }).click();
+    await widget('my_sessions').getByRole('button', { name: /Hide/ }).click();
+    await expect(widget('my_sessions')).toHaveCount(0);
+  };
+  const guard = page.getByRole('dialog', { name: 'Save your layout changes?' });
+
+  // Back with unsaved edits: the page stays, asks, and keeps the edits on "Continue editing".
+  await edit();
+  await page.goBack();
+  await expect(guard).toBeVisible();
+  await expect(page).toHaveURL(/\/app$/);
+  await guard.getByRole('button', { name: 'Continue editing' }).click();
+  await expect(guard).toBeHidden();
+  await expect(widget('my_sessions')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Save layout' })).toBeEnabled();
+
+  // Back again, then "Discard and leave": we arrive on the previous page, edits are gone.
+  await page.goBack();
+  await expect(guard).toBeVisible();
+  await guard.getByRole('button', { name: 'Discard and leave' }).click();
+  await expect(page).toHaveURL(/\/app\/members$/);
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(widget('my_sessions')).toBeVisible();
+
+  // Back with edits, "Save and leave": saved, then the previous page.
+  await edit();
+  await page.goBack();
+  await guard.getByRole('button', { name: 'Save and leave' }).click();
+  await expect(page).toHaveURL(/\/app\/members$/);
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(widget('my_sessions')).toHaveCount(0);
+
+  // After an ordinary save, one Back press leaves straight away (no leftover guard entry).
+  await page.getByRole('button', { name: 'Widgets' }).click();
+  await page.getByRole('menuitem', { name: 'Add widgets' }).click();
+  const catalog = page.getByRole('dialog', { name: 'Add widgets' });
+  await catalog.getByLabel('Search widgets').fill('devices');
+  await catalog.getByRole('button', { name: /Select Your signed-in devices/ }).click();
+  await catalog.getByRole('button', { name: 'Add 1 widget' }).click();
+  await page.getByRole('button', { name: 'Save layout' }).click();
+  await expect(page.getByText('Layout saved.')).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/members$/);
+  await expect(guard).toBeHidden();
+});

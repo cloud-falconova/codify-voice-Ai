@@ -66,7 +66,8 @@ Tenant data (agents, knowledge, transcripts, recordings, contacts, consent evide
 ## Residual risks (accepted until stated phase)
 
 - No independent penetration test (before any live launch).
-- The dashboard's unsaved-changes guard does not intercept the browser Back button.
+- Unsaved-changes guard: multi-entry Back jumps and browser-handled swipe gestures can bypass it
+  (browser limitation); single Back presses are intercepted and tested.
 - A refresh response lost by the browser ends the session if no other request arrives within the
   30-second grace window (the user signs in again; no data is lost).
 - KMS/Vault integration validated only with a local implementation until production infrastructure exists.

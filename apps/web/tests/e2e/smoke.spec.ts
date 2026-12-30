@@ -73,7 +73,7 @@ test('unknown routes show the shared not-found page with a 404 status', async ({
   const res = await page.goto('/definitely-not-a-page');
   expect(res?.status()).toBe(404);
   await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
-  await expect(page.getByText('© ')).toBeVisible();
+  await expect(page.getByText('© Falconova. All rights reserved.')).toBeVisible();
   await noViolations(page);
 });
 
@@ -101,14 +101,15 @@ test('sign-in works with the keyboard alone and keeps focus visible', async ({
   expect(outline).not.toBe('none');
 });
 
-test('footer carries the approved copyright and credit', async ({ page }) => {
-  await page.goto('/login');
-  const year = new Intl.DateTimeFormat('en-IN', {
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata',
-  }).format(new Date());
-  await expect(page.getByText(`© ${year} Falconova. All rights reserved.`)).toBeVisible();
-  await expect(page.getByText('Developed by Jagadeesh Kakarla.')).toBeVisible();
+test('footer carries the approved copyright and credit, exactly', async ({ page }) => {
+  for (const path of ['/', '/login', '/signup', '/definitely-not-a-page']) {
+    await page.goto(path);
+    const footer = page.locator('footer.site-footer');
+    await expect(footer.locator('p')).toHaveText([
+      '© Falconova. All rights reserved.',
+      'Developed by Jay Kakarla',
+    ]);
+  }
 });
 
 test('health endpoint', async ({ request }) => {

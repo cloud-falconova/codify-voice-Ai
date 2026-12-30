@@ -17,9 +17,12 @@ import { resetLayoutAction, saveLayoutAction, type LayoutItem } from '@/server/a
 import type { Schemas } from '@/server/api';
 import { Dialog } from '@/ui/Dialog';
 import { Icon } from '@/ui/Icon';
+import { useBackGuard } from '@/ui/dashboard/useBackGuard';
 import { KIND_ICON, WidgetBody, type Widget } from '@/ui/dashboard/widgets';
 
 type Size = LayoutItem['size'];
+/** Where the person was going when the unsaved-changes guard stopped them. */
+type Leave = { href: string } | { form: HTMLFormElement } | { back: true };
 type Layout = Schemas['LayoutOut'];
 
 const SIZES: Array<{ value: Size; label: string }> = [
@@ -83,7 +86,7 @@ export function Dashboard({
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // Where the person was going when the unsaved-changes guard stopped them.
-  const [guard, setGuard] = useState<{ href: string } | { form: HTMLFormElement } | null>(null);
+  const [guard, setGuard] = useState<Leave | null>(null);
   const bypass = useRef(false);
   const root = useRef<HTMLElement>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -121,9 +124,10 @@ export function Dashboard({
     };
   }, []);
 
-  // Unsaved-changes guard: in-app links and forms outside the dashboard (workspace switcher, sign
-  // out) get a choice; closing or reloading the tab gets the browser's own prompt (browsers do not
-  // allow custom dialogs on unload). The browser Back button is not intercepted (see the matrix).
+  // Unsaved-changes guard: in-app links, forms outside the dashboard (workspace switcher, sign out)
+  // and the browser Back button get a choice; closing or reloading the tab gets the browser's own
+  // prompt (browsers do not allow custom dialogs on unload).
+  const { leaveBack, replaceTarget } = useBackGuard(dirty, () => setGuard({ back: true }));
   useEffect(() => {
     if (!dirty) return;
     const onClick = (e: MouseEvent) => {
@@ -159,10 +163,15 @@ export function Dashboard({
     };
   }, [dirty]);
 
-  const proceed = (target: { href: string } | { form: HTMLFormElement }) => {
-    if ('href' in target) {
-      router.push(target.href);
+  const proceed = (target: Leave) => {
+    if ('back' in target) {
+      leaveBack();
+    } else if ('href' in target) {
+      // Replace the Back-guard entry instead of stacking a new page on top of it.
+      if (replaceTarget()) router.replace(target.href);
+      else router.push(target.href);
     } else {
+      replaceTarget();
       bypass.current = true;
       target.form.requestSubmit();
       bypass.current = false;

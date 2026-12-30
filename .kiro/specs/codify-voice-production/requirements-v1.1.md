@@ -1,7 +1,7 @@
 # Requirements v1.1 — consolidated product, UI/UX, SaaS administration and voice engineering
 
 Source: "Codify Voice — Consolidated product, UI/UX, SaaS administration and voice engineering
-requirements", v1.1, 30 Dec 2026, prepared for Jagadeesh Kakarla / Falconova (private PDF supplied
+requirements", v1.1, 30 Dec 2026, prepared for Jay Kakarla / Falconova (private PDF supplied
 by the owner). This file restates it as numbered, testable requirements so every item can be traced
 to code and tests in `docs/TRACEABILITY.md`.
 
@@ -10,9 +10,10 @@ to code and tests in `docs/TRACEABILITY.md`.
 P0 acceptance criteria remain in force. Nothing here is a claim that a feature exists; status lives in
 `tasks.md` and `docs/TRACEABILITY.md`.
 
-**Open owner decisions.** (a) Exact public spelling of the owner's name in the footer
-("Jagadeesh Kakarla") must be confirmed before release. (b) Legal, tax, pricing, provider eligibility
-and production availability require professional verification.
+**Owner decisions.** (a) Footer copy confirmed by the owner on 30 Dec 2026: exactly
+"© Falconova. All rights reserved." and "Developed by Jay Kakarla" (the PDF's spelling
+"Jagadeesh" is superseded). (b) Open: legal, tax, pricing, provider eligibility and production
+availability require professional verification.
 
 ## S. Surfaces and global decisions (v1.1 §01)
 
@@ -99,8 +100,9 @@ backup/MFA/recovery/rotation tests).
 - U9 Performance: route-level splitting, server components by default, lazy heavy widgets,
   stable dimensions. Targets LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1 (p75 field data when available;
   lab measurements labelled as lab).
-- U10 Footer on appropriate pages: "© {current year} Falconova. All rights reserved." and
-  "Developed by Jagadeesh Kakarla." (spelling to be confirmed).
+- U10 Footer on appropriate pages of every surface (public website, SaaS Admin, customer Agent
+  Panel), with exactly this copy: "© Falconova. All rights reserved." and "Developed by Jay Kakarla".
+  Single source: `apps/web/src/lib/brand.ts`; asserted by unit and browser tests.
 - U11 Verification: build, lint, types, unit/integration, API authorization, Playwright
   desktop/tablet/mobile on Chromium, Firefox and WebKit, keyboard-only, touch, axe WCAG 2.2 AA,
   visual regression, breakpoints, reload/back/forward/deep link, offline, slow network,
@@ -113,7 +115,7 @@ backup/MFA/recovery/rotation tests).
 
 - M1 Homepage: hero, real product UI preview, how it works, inbound/outbound use cases, industry
   solutions, capabilities, integrations with honest verified status, trust and privacy, FAQ,
-  demo/contact/signup CTAs; responsive header and mobile nav; footer per U10.
+  demo/contact/signup CTAs; responsive header and mobile nav; footer per U10 (same approved copy).
 - M2 No fake testimonials, logos, statistics or pricing; simulations labelled; no promise of live
   calling before providers are verified.
 - M3 SEO metadata, social previews, responsive images, secure contact form with feedback; tested

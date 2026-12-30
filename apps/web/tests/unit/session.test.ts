@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { COPYRIGHT, CREDIT } from '../../src/lib/brand';
 import { echo, fieldErrors, safeNext } from '../../src/lib/forms';
 import { clientIpFrom } from '../../src/lib/proxy';
 import {
@@ -90,5 +91,12 @@ describe('client address from trusted proxies only', () => {
     expect(clientIpFrom('6.6.6.6, 203.0.113.9, 10.0.0.2', 2)).toBe('203.0.113.9');
     expect(clientIpFrom('203.0.113.9', 2)).toBeUndefined();
     expect(clientIpFrom('not-an-ip', 1)).toBeUndefined();
+  });
+});
+
+describe('approved branding', () => {
+  it('uses the owner-approved copy exactly', () => {
+    expect(COPYRIGHT).toBe('© Falconova. All rights reserved.');
+    expect(CREDIT).toBe('Developed by Jay Kakarla');
   });
 });

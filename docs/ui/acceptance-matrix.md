@@ -39,7 +39,7 @@ Pixel 7, small 360, Firefox 1280, WebKit iPhone 13; no API), `J` = `tests/e2e-st
 | Breadcrumbs, document titles | Links | current page marked | — | D: titles |
 | Loading boundary (`app/app/loading.tsx`) | — | skeleton sized like the widget grid; shell stays | — | visual review |
 | Error boundary (`app/app/error.tsx`) | Try again, go to overview | error with reference digest | — | manual fault injection (planned automated) |
-| Footer | — | year in Asia/Kolkata | — | S: copy and year |
+| Footer | — | approved copy only ("© Falconova. All rights reserved.", "Developed by Jay Kakarla") | — | S: exact text on public, auth and not-found pages; D: workspace pages; U: brand constants |
 
 ## `/app` — Overview (dashboard command center)
 
@@ -49,7 +49,7 @@ Pixel 7, small 360, Firefox 1280, WebKit iPhone 13; no API), `J` = `tests/e2e-st
 | Widget grid | Drill-down links, chart columns focusable and tappable with exact values | ok, zero (0), no data (—), unavailable (later phase, no data), forbidden (role), empty dashboard with Add | same | D: exact values change with real API traffic; P: values exact and authorized, viewers get `forbidden` without data |
 | Edit mode | Drag to reorder, Move earlier/later buttons, size menu (S/M/L), Hide, Add widgets, Reset to default, Cancel, Save | dirty, saving, saved, failed save (draft kept), conflict (load latest) | `PUT/DELETE /v1/workspace/dashboard/layout` (versioned) | D: hide, keyboard move, save, reload; P: 409, duplicates rejected, sanitised per role, reset |
 | Widget catalog dialog | Search, category chips (`aria-pressed`), Select/Selected, Add N | on dashboard, selectable, not for your role, arrives with phase N, no matches | same | D: search, add back, axe |
-| Unsaved-changes guard | Continue editing, Discard and leave, Save and leave; browser close shows the native prompt | only when dirty | — | D |
+| Unsaved-changes guard | Continue editing, Discard and leave, Save and leave — for in-app links, search results, the workspace switcher, sign out and the browser Back button; reload/close shows the browser's native prompt | only when dirty; no leftover Back step after saving or leaving | — | D: links, Back (continue / discard / save), single Back after save |
 | New workspace card | Create | validation, created notice | `POST /v1/me/workspaces` | P |
 
 Widget definitions (data source, permission, measurement, time range, denominator) live in
@@ -73,7 +73,8 @@ widgets as "Arrives with …" only.
 
 ## Known limitations (tracked)
 
-- The browser Back button is not intercepted by the dashboard's unsaved-changes guard; in-app links,
-  the search palette, the workspace switcher, sign out, reload and tab close are.
+- Browser limits on the unsaved-changes guard: a long-press on Back that jumps several entries at
+  once, or a swipe-back gesture the browser completes before page script runs, can bypass the
+  prompt; on reload or tab close only the browser's own confirmation text can be shown.
 - Per-IP rate limits for browser traffic need `CODIFY_TRUSTED_PROXY_HOPS` set to the number of
   trusted proxies in front of the web app. With the default 0 only per-account limits apply.
