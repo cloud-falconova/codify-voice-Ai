@@ -66,6 +66,22 @@
         "title": "AccessTokenOut",
         "type": "object"
       },
+      "ActivateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 200,
+            "minLength": 20,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ActivateIn",
+        "type": "object"
+      },
       "ApiKeyIn": {
         "additionalProperties": false,
         "properties": {
@@ -170,6 +186,16 @@
             },
             "title": "Scopes",
             "type": "array"
+          },
+          "state": {
+            "default": "active",
+            "enum": [
+              "active",
+              "expired",
+              "revoked"
+            ],
+            "title": "State",
+            "type": "string"
           },
           "token": {
             "anyOf": [
@@ -671,21 +697,40 @@
         "additionalProperties": false,
         "properties": {
           "code": {
-            "maxLength": 10,
-            "minLength": 6,
-            "title": "Code",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "minLength": 6,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
           },
           "password": {
             "maxLength": 256,
             "minLength": 1,
             "title": "Password",
             "type": "string"
+          },
+          "recovery_code": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Code"
           }
         },
         "required": [
-          "password",
-          "code"
+          "password"
         ],
         "title": "MfaDisableIn",
         "type": "object"
@@ -760,6 +805,22 @@
           "role"
         ],
         "title": "OrgOut",
+        "type": "object"
+      },
+      "PasswordIn": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "PasswordIn",
         "type": "object"
       },
       "PreferenceIn": {
@@ -947,6 +1008,39 @@
           "href"
         ],
         "title": "SearchResultOut",
+        "type": "object"
+      },
+      "SecondFactorIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "minLength": 6,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "recovery_code": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Code"
+          }
+        },
+        "title": "SecondFactorIn",
         "type": "object"
       },
       "SessionOut": {
@@ -1611,6 +1705,47 @@
         ]
       }
     },
+    "/v1/auth/signup/activate": {
+      "post": {
+        "operationId": "activate_v1_auth_signup_activate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/switch": {
       "post": {
         "operationId": "switch_v1_auth_switch_post",
@@ -1799,6 +1934,16 @@
     "/v1/me/mfa/enroll": {
       "post": {
         "operationId": "mfa_enroll_v1_me_mfa_enroll_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -1809,6 +1954,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Mfa Enroll",
@@ -1824,7 +1979,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CodeIn"
+                "$ref": "#/components/schemas/SecondFactorIn"
               }
             }
           },
