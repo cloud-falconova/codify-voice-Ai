@@ -24,6 +24,11 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 - Branch protection on `main`: PRs required, required status checks, admins included, no force pushes or deletions.
 - Health/readiness endpoints in every service; OpenTelemetry + JSON logging wiring.
 - **Exit:** `docker compose up` starts every service healthy in CI; all scanners pass; the Alembic baseline (roles + tables, no tenant data) applies and rolls back; outbox and backup harness tests pass.
+- **Status (PR #3):** exit criteria met in CI. Deviations from the list above:
+  - Next.js 16 (not 15) and Postgres 17 (not 16); MinIO dropped because its image could not be pulled. Object storage returns in Phase 3.
+  - No `deps` workflow that commits: per ADR 0008 the `lockfiles` job prints lockfiles and the reviewed files are committed by hand.
+  - JSON logging is wired; OpenTelemetry tracing is deferred to Phase 2.
+  - Branch protection is ruleset `protect-main`; the new checks must be added to it by the maintainer.
 
 ## Phase 2 — Identity, tenancy and security core
 
