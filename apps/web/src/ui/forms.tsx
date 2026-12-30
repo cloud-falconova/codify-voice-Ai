@@ -8,6 +8,11 @@ type Action = (state: FormState, form: FormData) => Promise<FormState>;
 
 const StateContext = createContext<FormState>(initialState);
 
+/** The enclosing ActionForm's latest result (errors and preserved values), for custom fields. */
+export function useActionFormState(): FormState {
+  return useContext(StateContext);
+}
+
 /**
  * A form bound to a server action. Works without JavaScript (progressive enhancement); with it,
  * errors and preserved values render in place. Children read the action's result from context,

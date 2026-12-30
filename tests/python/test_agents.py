@@ -15,7 +15,6 @@ from typing import Any, cast
 import httpx
 import pytest
 import redis
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
@@ -726,12 +725,12 @@ def test_agent_routes_cross_tenant_matrix_returns_404_for_every_foreign_id(api: 
         ("GET", "/v1/rehearsals/{rehearsal_id}", f"/v1/rehearsals/{rid}", None),
         ("POST", "/v1/rehearsals/{rehearsal_id}/turns", f"/v1/rehearsals/{rid}/turns", {"text": "hello"}),
     ]
+    paths: dict[str, dict[str, Any]] = api.get("/v1/openapi.json").json()["paths"]
     templated = {
-        (m, getattr(r, "path", ""))
-        for r in cast(FastAPI, api.app).routes
-        for m in getattr(r, "methods", set())
-        if "{" in getattr(r, "path", "")
-        and getattr(r, "path", "").startswith(("/v1/agents", "/v1/rehearsals"))
+        (method.upper(), path)
+        for path, ops in paths.items()
+        for method in ops
+        if "{" in path and path.startswith(("/v1/agents", "/v1/rehearsals"))
     }
     assert templated == {(m, t) for m, t, _, _ in matrix}, "every templated agent route is in the matrix"
     for method, _, url, body in matrix:

@@ -325,6 +325,42 @@ function Alerts({ w }: { w: Widget }) {
   );
 }
 
+function AgentHealth({ w }: { w: Widget }) {
+  const items = arr(w.data?.items);
+  const total = num(w.data?.denominator) ?? 0;
+  if (!items.length) {
+    return (
+      <p className="muted">
+        No agents yet. <Link href="/app/agents/new">Create one</Link>
+      </p>
+    );
+  }
+  return (
+    <>
+      <p className="widget-meta">
+        {formatInt(items.length)} of {formatInt(total)} agents shown, worst first
+      </p>
+      <ul className="feed">
+        {items.map((i) => {
+          const blockers = num(i.blockers) ?? 0;
+          const warnings = num(i.warnings) ?? 0;
+          return (
+            <li key={str(i.id)}>
+              <Link href={str(i.href)}>{str(i.label)}</Link>
+              <span className={blockers ? 'badge badge-warn' : 'badge badge-ok'}>
+                {blockers
+                  ? `${formatInt(blockers)} blocker${blockers === 1 ? '' : 's'}`
+                  : 'No blockers'}
+                {warnings ? ` · ${formatInt(warnings)} warning${warnings === 1 ? '' : 's'}` : ''}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 export function WidgetBody({ w }: { w: Widget }) {
   if (w.status === 'unavailable') {
     return (
@@ -336,6 +372,7 @@ export function WidgetBody({ w }: { w: Widget }) {
   if (w.status === 'forbidden') {
     return <p className="widget-unavailable">Your role doesn&apos;t include this information.</p>;
   }
+  if (w.id === 'agent_health') return <AgentHealth w={w} />;
   switch (w.kind) {
     case 'kpi':
       return <Kpi w={w} />;
