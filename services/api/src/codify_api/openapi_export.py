@@ -26,7 +26,7 @@ def main(argv: list[str]) -> int:
     doc = render()
     if "--check" in argv[1:]:
         if not target.exists() or target.read_text() != doc:
-            sys.stderr.write(f"{target} is out of date; regenerate with python -m codify_api.openapi_export\n")
+            sys.stderr.write(f"{target} is out of date (python -m codify_api.openapi_export)\n")
             target.write_text(doc)
             return 1
         return 0
