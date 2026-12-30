@@ -176,3 +176,14 @@ def test_timeout_without_acting_stays_unknown_and_is_never_auto_retried(
     p.timeout_without_acting = False
     retry = _effect(factory, org, p, key)
     assert (retry.state, retry.performed_call, p.calls) == ("unknown", False, 1)
+
+
+def test_task_run_with_another_tenants_org_cannot_see_the_event(factory: sessionmaker[Session]) -> None:
+    a, b = create_org(factory, "Owner"), create_org(factory, "Other")
+    ev = _enqueue(factory, a)
+    out = processing.process(factory, event_id=ev, org_id=b, worker_id="t", max_attempts=3)
+    assert out.status == "missing"
+    assert (
+        _count(factory, a, "SELECT count(*) FROM outbox_events WHERE id = :id AND status = 'pending'", id=ev)
+        == 1
+    )

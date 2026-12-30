@@ -1,0 +1,227 @@
+"""Security primitives without services: TOTP, tokens, vault, passwords, RBAC, egress, keyrings."""
+
+from __future__ import annotations
+
+import base64
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+import jwt
+import pytest
+
+from codify_core.identity.rbac import ForbiddenError, Principal, can, key_role, require
+from codify_core.security import egress, passwords, totp
+from codify_core.security.keys import KeyConfigError, Keyring, b64url_encode, parse_keyring
+from codify_core.security.tokens import InvalidTokenError, TokenSigner
+from codify_core.security.vault import Vault, VaultError, VaultKeyRetiredError
+
+RFC_SECRET = base64.b32encode(b"12345678901234567890").decode()
+
+
+@pytest.mark.parametrize(
+    ("t", "code"), [(59, "287082"), (1111111109, "081804"), (1234567890, "005924"), (2000000000, "279037")]
+)
+def test_totp_matches_rfc6238_sha1_vectors(t: int, code: str) -> None:
+    assert totp.code_at(RFC_SECRET, t // 30) == code
+    assert totp.match_step(RFC_SECRET, code, now=t) == t // 30
+
+
+def test_totp_window_and_rejections() -> None:
+    secret = totp.new_secret()
+    now = 1_700_000_000.0
+    step = totp.current_step(now)
+    assert totp.match_step(secret, totp.code_at(secret, step - 1), now=now) == step - 1
+    assert totp.match_step(secret, totp.code_at(secret, step + 1), now=now) == step + 1
+    assert totp.match_step(secret, totp.code_at(secret, step + 3), now=now) is None
+    assert totp.match_step(secret, "12345", now=now) is None
+    assert totp.match_step(secret, "abcdef", now=now) is None
+    uri = totp.provisioning_uri(secret, account="a@b.co")
+    assert uri.startswith("otpauth://totp/Codify%20Voice%3Aa%40b.co?") and f"secret={secret}" in uri
+
+
+def test_recovery_codes_are_unique_and_normalised() -> None:
+    codes = totp.new_recovery_codes()
+    assert len(codes) == len(set(codes)) == 10
+    assert all(len(c) == 11 and c[5] == "-" for c in codes)
+    assert totp.normalise_recovery_code(codes[0].upper().replace("-", " ")) == codes[0]
+
+
+def _ring(*kids: str) -> Keyring:
+    return Keyring({k: (k * 32).encode()[:32] for k in kids}, kids)
+
+
+def test_access_tokens_roundtrip_and_reject_tampering() -> None:
+    signer = TokenSigner(_ring("k1"))
+    u, sid, org = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    tok = signer.access_token(user_id=u, session_id=sid, org_id=org, ttl=60)
+    c = signer.verify_access(tok)
+    assert (c.user_id, c.session_id, c.org_id) == (u, sid, org)
+    with pytest.raises(InvalidTokenError):
+        signer.verify_access(tok[:-2] + ("A" if tok[-2] != "A" else "B") + tok[-1])
+    # An MFA challenge token is never accepted as an access token, and vice versa.
+    with pytest.raises(InvalidTokenError):
+        signer.verify_access(signer.mfa_challenge(user_id=u))
+    with pytest.raises(InvalidTokenError):
+        signer.verify_mfa_challenge(tok)
+    # alg=none and foreign keys are rejected.
+    claims = jwt.decode(tok, options={"verify_signature": False})
+    unsigned = jwt.encode(claims, key=None, algorithm="none", headers={"kid": "k1"})
+    with pytest.raises(InvalidTokenError):
+        signer.verify_access(unsigned)
+    with pytest.raises(InvalidTokenError):
+        TokenSigner(_ring("k2")).verify_access(tok)
+
+
+def test_access_tokens_expire() -> None:
+    signer = TokenSigner(_ring("k1"))
+    tok = signer.access_token(user_id=uuid.uuid4(), session_id=uuid.uuid4(), org_id=uuid.uuid4(), ttl=-30)
+    with pytest.raises(InvalidTokenError):
+        signer.verify_access(tok)
+
+
+def test_signing_key_rotation_grace_window() -> None:
+    old = TokenSigner(_ring("k1"))
+    tok = old.access_token(user_id=uuid.uuid4(), session_id=uuid.uuid4(), org_id=uuid.uuid4(), ttl=60)
+    both = TokenSigner(_ring("k2", "k1"))
+    both.verify_access(tok)  # still valid during the grace window
+    assert (
+        jwt.get_unverified_header(
+            both.access_token(user_id=uuid.uuid4(), session_id=uuid.uuid4(), org_id=uuid.uuid4(), ttl=60)
+        )["kid"]
+        == "k2"
+    )
+    with pytest.raises(InvalidTokenError):
+        TokenSigner(_ring("k2")).verify_access(tok)  # rejected once the old key is removed
+
+
+def test_vault_envelope_binding_rotation_and_retirement() -> None:
+    v1 = Vault(_ring("k1"))
+    blob = v1.seal(b"top secret", aad="user:1:totp")
+    assert v1.open(blob, aad="user:1:totp") == b"top secret"
+    assert b"top secret" not in blob.encode()
+    with pytest.raises(VaultError):
+        v1.open(blob, aad="user:2:totp")  # bound to its owner
+    parts = blob.split(".")
+    parts[3] = parts[3][:-2] + ("A" if parts[3][-2] != "A" else "B") + parts[3][-1]
+    with pytest.raises(VaultError):
+        v1.open(".".join(parts), aad="user:1:totp")
+    rotated = Vault(_ring("k2", "k1"))
+    assert rotated.open(blob, aad="user:1:totp") == b"top secret"  # no downtime
+    new_blob = rotated.rewrap(blob)
+    assert Vault.kid_of(new_blob) == "k2" and new_blob.split(".")[3] == blob.split(".")[3]
+    retired = Vault(_ring("k2", "k1"), retired=frozenset({"k1"}))
+    assert retired.open(new_blob, aad="user:1:totp") == b"top secret"
+    with pytest.raises(VaultKeyRetiredError):
+        retired.open(blob, aad="user:1:totp")
+    with pytest.raises(VaultError):
+        Vault(_ring("k1"), retired=frozenset({"k1"}))
+
+
+def test_keyring_parsing() -> None:
+    k = b64url_encode(b"x" * 32)
+    ring = parse_keyring(f"a={k};b={k}", purpose="t", allow_ephemeral=False)
+    assert ring.primary == "a" and set(ring.keys) == {"a", "b"}
+    for bad in ("a", f"A={k}", f"a={k};a={k}", "a=" + b64url_encode(b"short")):
+        with pytest.raises(KeyConfigError):
+            parse_keyring(bad, purpose="t", allow_ephemeral=False)
+    with pytest.raises(KeyConfigError):
+        parse_keyring("", purpose="t", allow_ephemeral=False)
+    assert parse_keyring("", purpose="t", allow_ephemeral=True).primary == "ephemeral"
+
+
+def test_password_policy_and_hashing() -> None:
+    assert passwords.policy_error("short") is not None
+    assert passwords.policy_error("password1234") is not None
+    assert passwords.policy_error("aaaaaaaaaaaaaaa") is not None
+    assert passwords.policy_error("priya-secret-words", email="priya@example.test") is not None
+    assert passwords.policy_error("correct horse battery") is None
+    h = passwords.hash_password("correct horse battery")
+    assert h.startswith("$argon2id$")
+    assert passwords.verify_password(h, "correct horse battery")
+    assert not passwords.verify_password(h, "wrong horse battery")
+    assert not passwords.verify_password(None, "anything at all")
+    assert not passwords.verify_password("not-a-hash", "anything at all")
+
+
+def test_rbac_and_api_key_role_capping() -> None:
+    assert can("owner", "members.manage") and not can("admin", "members.manage")
+    assert can("viewer", "org.read") and not can("viewer", "developers.manage")
+    with pytest.raises(KeyError):
+        can("owner", "nope")
+    p = Principal(uuid.uuid4(), uuid.uuid4(), "operator")
+    with pytest.raises(ForbiddenError):
+        require(p, "developers.manage")
+    assert key_role(frozenset({"read"}), "owner") == "viewer"
+    assert key_role(frozenset({"read", "agents:write"}), "owner") == "admin"
+    assert key_role(frozenset({"read", "agents:write"}), "operator") == "operator"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/",
+        "ftp://example.com/",
+        "https://user:pw@example.com/",
+        "https://127.0.0.1/",
+        "https://10.1.2.3/",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::1]/",
+        "https://[::ffff:127.0.0.1]/",
+        "https://[fd00::1]/",
+        "https://100.64.0.1/",
+        "https:///nohost",
+    ],
+)
+def test_egress_rejects_unsafe_urls(url: str) -> None:
+    with pytest.raises(egress.EgressBlockedError):
+        egress.check_url(url)
+
+
+def test_egress_accepts_public_https() -> None:
+    assert egress.check_url("https://93.184.215.14/x") == ("93.184.215.14", 443)
+    assert egress.check_url("https://example.com:8443/x") == ("example.com", 8443)
+
+
+class _Hello(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(302 if self.path == "/redirect" else 200)
+        self.send_header("location", "http://127.0.0.1:1/")
+        self.end_headers()
+        self.wfile.write(b"hello")
+
+    def log_message(self, *_: Any) -> None:
+        return
+
+
+def test_egress_blocks_names_resolving_to_private_addresses_at_connect_time() -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Hello)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        # "localhost" passes the URL-shape check (it is a name) but resolves to loopback.
+        with egress.client(allow_http=True) as c, pytest.raises(egress.EgressBlockedError):
+            c.get(f"http://localhost:{port}/")
+        # The same transport works when private addresses are explicitly allowed, and never
+        # follows redirects.
+        with egress.client(allow_http=True, allow_private=True) as c:
+            assert c.get(f"http://localhost:{port}/").content == b"hello"
+            r = c.get(f"http://localhost:{port}/redirect")
+            assert r.status_code == 302
+    finally:
+        server.shutdown()
+
+
+def test_rate_limit_error_carries_retry_after() -> None:
+    from codify_core.security.ratelimit import RateLimitedError, RateLimiter, RateLimitUnavailableError
+
+    class Broken:
+        def pipeline(self, transaction: bool = True) -> Any:
+            raise ConnectionError("down")
+
+    with pytest.raises(RateLimitUnavailableError):
+        RateLimiter(Broken()).hit("b", "s", limit=1, window_seconds=60)
+    assert RateLimitedError(7).retry_after == 7
+    assert time.time() > 0

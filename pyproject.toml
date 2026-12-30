@@ -6,6 +6,9 @@ description = "Codify Voice workspace root (not a distributable package)"
 
 [tool.uv]
 package = false
+# Supply-chain policy, aligned with pnpm's minimumReleaseAge: never resolve a release younger
+# than 7 days. Do not lower without review.
+exclude-newer = "7 days"
 
 [tool.uv.workspace]
 members = ["packages/core", "services/api", "services/worker", "services/media"]
@@ -38,7 +41,7 @@ src = ["packages/core/src", "services/api/src", "services/worker/src", "services
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "RUF", "PT", "C4", "DTZ", "ASYNC", "BLE", "T20", "PL"]
-ignore = ["PLR0913", "PLR2004", "S101"]
+ignore = ["PLR0913", "PLR0917", "PLR2004", "S101"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S108", "S311", "S603", "S607", "S608", "PLR0915", "PLC0415", "PT012", "PT018", "E501"]

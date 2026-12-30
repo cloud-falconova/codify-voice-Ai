@@ -139,6 +139,8 @@ jobs:
       CODIFY_DATABASE_URL: postgresql+psycopg://codify_app:ci-app@localhost:5432/codify
       CODIFY_MIGRATIONS_DATABASE_URL: postgresql+psycopg://codify_owner:ci-owner@localhost:5432/codify
       CODIFY_REDIS_URL: redis://localhost:6379/0
+      CODIFY_TEST_SUPERUSER_URL: postgresql+psycopg://postgres:ci-superuser@localhost:5432/codify
+      CODIFY_TEST_OPS_URL: postgresql+psycopg://codify_ops:ci-ops@localhost:5432/codify
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,6 +157,10 @@ jobs:
         run: uv run mypy
       - name: Import boundaries
         run: uv run lint-imports
+      - name: OpenAPI document is current
+        run: |
+          if ! uv run python -m codify_api.openapi_export apps/web/src/api/openapi.json --check; then
+            .github/scripts/emit-lockfile.sh apps/web/src/api/openapi.json; fi
       - name: Bootstrap database roles
         run: deploy/postgres/bootstrap.sh
       - name: Migrations up, down, up

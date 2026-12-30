@@ -1,0 +1,680 @@
+"""Identity end to end through the API against real Postgres (as codify_app) and Redis.
+
+Covers ADR 0006 and design section 12: no enumeration, generic errors, rate limits (fail closed),
+refresh rotation with reuse detection, immediate revocation, MFA with replay protection and
+single-use recovery codes, password reset, invitations, RBAC, API keys (scoped, rotatable,
+logged), idempotency, and vault key rotation.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import uuid
+from collections.abc import Iterator
+from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import redis
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session, sessionmaker
+
+from codify_api.main import create_app
+from codify_core.config import Settings
+from codify_core.identity import account
+from codify_core.identity.service import Identity
+from codify_core.security import totp
+from codify_core.security.keys import Keyring
+from codify_core.security.ratelimit import RateLimiter
+from codify_core.security.tokens import TokenSigner
+from codify_core.security.vault import Vault, VaultKeyRetiredError
+
+pytestmark = [pytest.mark.db, pytest.mark.redis]
+
+PW = "correct horse battery staple"
+KEYS = {k: (k * 32).encode()[:32] for k in ("k1", "k2", "s1")}
+SIGNER = TokenSigner(Keyring({"s1": KEYS["s1"]}, ("s1",)))
+
+
+def _redis_url() -> str:
+    base = os.environ.get("CODIFY_REDIS_URL", "")
+    if not base:
+        pytest.skip("CODIFY_REDIS_URL not set")
+    return base.rsplit("/", 1)[0] + "/15"
+
+
+def vault(*kids: str, retired: frozenset[str] = frozenset()) -> Vault:
+    return Vault(Keyring({k: KEYS[k] for k in kids}, kids), retired=retired)
+
+
+@pytest.fixture
+def rclient() -> Iterator[redis.Redis]:
+    r = redis.Redis.from_url(_redis_url())
+    r.flushdb()
+    yield r
+    r.close()
+
+
+def make_identity(
+    factory: sessionmaker[Session], rclient: redis.Redis, v: Vault | None = None, **overrides: Any
+) -> Identity:
+    base: dict[str, Any] = {"refresh_reuse_grace_seconds": 0, "rl_mfa_per_user": 50}
+    settings = Settings(
+        redis_url=SecretStr(_redis_url()), public_web_url="https://app.test", **{**base, **overrides}
+    )
+    return Identity(settings, factory, RateLimiter(rclient), rclient, signer=SIGNER, vault=v or vault("k1"))
+
+
+def make_client(app_engine: Engine, idn: Identity) -> TestClient:
+    return TestClient(
+        create_app(idn.settings, engine=app_engine, identity=idn), raise_server_exceptions=False
+    )
+
+
+@pytest.fixture
+def idn(factory: sessionmaker[Session], rclient: redis.Redis) -> Identity:
+    return make_identity(factory, rclient)
+
+
+@pytest.fixture
+def client(app_engine: Engine, idn: Identity) -> TestClient:
+    return make_client(app_engine, idn)
+
+
+def addr() -> str:
+    return f"u-{uuid.uuid4().hex[:12]}@example.test"
+
+
+def auth(token: str) -> dict[str, str]:
+    return {"authorization": f"Bearer {token}"}
+
+
+def signup(c: TestClient, email: str, *, workspace: str = "Acme Workspace") -> None:
+    r = c.post(
+        "/v1/auth/signup", json={"name": "Priya", "email": email, "password": PW, "workspace_name": workspace}
+    )
+    assert r.status_code == 202, r.text
+
+
+def login(c: TestClient, email: str, password: str = PW) -> dict[str, Any]:
+    r = c.post("/v1/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ok", r.json()
+    tokens: dict[str, Any] = r.json()["tokens"]
+    return tokens
+
+
+def new_user(c: TestClient, *, workspace: str = "Acme Workspace") -> tuple[str, dict[str, Any]]:
+    email = addr()
+    signup(c, email, workspace=workspace)
+    return email, login(c, email)
+
+
+def me(c: TestClient, access: str) -> dict[str, Any]:
+    r = c.get("/v1/me", headers=auth(access))
+    assert r.status_code == 200, r.text
+    body: dict[str, Any] = r.json()
+    return body
+
+
+def last_email(super_engine: Engine, to: str, template: str) -> dict[str, Any]:
+    with super_engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT params FROM codify.email_outbox WHERE to_address = :t AND template = :tpl"
+                " ORDER BY created_at DESC LIMIT 1"
+            ),
+            {"t": to, "tpl": template},
+        ).first()
+    assert row is not None, f"no {template} email to {to}"
+    params: dict[str, Any] = row.params
+    return params
+
+
+def link_token(url: str) -> str:
+    return parse_qs(urlsplit(url).query)["token"][0]
+
+
+def enable_mfa(c: TestClient, access: str) -> tuple[str, list[str]]:
+    e = c.post("/v1/me/mfa/enroll", headers=auth(access))
+    assert e.status_code == 200, e.text
+    secret = e.json()["secret"]
+    a = c.post(
+        "/v1/me/mfa/activate", headers=auth(access), json={"code": totp.code_at(secret, totp.current_step())}
+    )
+    assert a.status_code == 200, a.text
+    codes: list[str] = a.json()["recovery_codes"]
+    return secret, codes
+
+
+# ---------------------------------------------------------------- signup and login
+
+
+def test_signup_and_login_do_not_enumerate_accounts(
+    client: TestClient, super_engine: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    email = addr()
+    body = {"name": "A", "email": email, "password": PW, "workspace_name": "Acme"}
+    first = client.post("/v1/auth/signup", json=body)
+    second = client.post("/v1/auth/signup", json={**body, "password": "another long passphrase"})
+    assert first.status_code == second.status_code == 202
+    assert first.json() == second.json()
+    assert last_email(super_engine, email, "signup_existing")["url"] == "https://app.test/login"
+    # The second signup did not change the password.
+    login(client, email)
+
+    wrong = client.post("/v1/auth/login", json={"email": email, "password": "wrong password here"})
+    nobody = client.post("/v1/auth/login", json={"email": addr(), "password": "wrong password here"})
+    garbage = client.post("/v1/auth/login", json={"email": "not-an-email", "password": "wrong password here"})
+    for r in (wrong, nobody, garbage):
+        assert r.status_code == 401
+        assert r.json()["error"]["code"] == "invalid_credentials"
+        assert r.json()["error"]["message"] == "Email or password is incorrect."
+
+    weak = client.post("/v1/auth/signup", json={**body, "email": addr(), "password": "short"})
+    assert weak.status_code == 400 and "password" in weak.json()["error"]["fields"]
+    extra = client.post("/v1/auth/signup", json={**body, "email": addr(), "role": "owner"})
+    assert extra.status_code == 400
+    assert PW not in caplog.text and email not in caplog.text
+
+
+def test_login_rate_limit_and_redis_outage_fail_closed(
+    client: TestClient, factory: sessionmaker[Session], app_engine: Engine
+) -> None:
+    statuses = [
+        client.post("/v1/auth/login", json={"email": addr(), "password": "wrong password here"}).status_code
+        for _ in range(32)
+    ]
+    assert 429 in statuses
+    limited = client.post("/v1/auth/login", json={"email": addr(), "password": "wrong password here"})
+    assert limited.status_code == 429 and int(limited.headers["retry-after"]) >= 1
+
+    dead = redis.Redis.from_url("redis://127.0.0.1:1/0", socket_connect_timeout=0.2)
+    broken = Identity(Settings(), factory, RateLimiter(dead), dead, signer=SIGNER, vault=vault("k1"))
+    r = make_client(app_engine, broken).post("/v1/auth/login", json={"email": addr(), "password": PW})
+    assert r.status_code == 503 and r.json()["error"]["code"] == "temporarily_unavailable"
+
+
+def test_session_lifecycle_refresh_rotation_and_reuse_detection(client: TestClient) -> None:
+    email, t1 = new_user(client)
+    profile = me(client, t1["access_token"])
+    assert profile["user"]["email"] == email and profile["workspace"]["role"] == "owner"
+
+    r = client.post("/v1/auth/refresh", json={"refresh_token": t1["refresh_token"]})
+    assert r.status_code == 200, r.text
+    t2 = r.json()
+    assert t2["refresh_token"] != t1["refresh_token"] and t2["session_id"] == t1["session_id"]
+    me(client, t2["access_token"])
+
+    # Replaying the rotated token (grace window 0 here) revokes the whole session family.
+    reuse = client.post("/v1/auth/refresh", json={"refresh_token": t1["refresh_token"]})
+    assert reuse.status_code == 401
+    assert client.get("/v1/me", headers=auth(t2["access_token"])).status_code == 401
+    assert client.post("/v1/auth/refresh", json={"refresh_token": t2["refresh_token"]}).status_code == 401
+
+
+def test_refresh_reuse_inside_grace_window_is_not_a_theft_signal(
+    app_engine: Engine, factory: sessionmaker[Session], rclient: redis.Redis
+) -> None:
+    c = make_client(app_engine, make_identity(factory, rclient, refresh_reuse_grace_seconds=30))
+    _, t1 = new_user(c)
+    assert c.post("/v1/auth/refresh", json={"refresh_token": t1["refresh_token"]}).status_code == 200
+    again = c.post("/v1/auth/refresh", json={"refresh_token": t1["refresh_token"]})
+    assert again.status_code == 409 and again.json()["error"]["code"] == "refresh_in_progress"
+    me(c, t1["access_token"])  # session not revoked
+
+
+def test_logout_revokes_immediately_and_logout_all_revokes_every_session(client: TestClient) -> None:
+    email, a = new_user(client)
+    b = login(client, email)
+    sessions = client.get("/v1/me/sessions", headers=auth(a["access_token"])).json()
+    assert {s["id"] for s in sessions} >= {a["session_id"], b["session_id"]}
+    assert client.post("/v1/auth/logout", headers=auth(a["access_token"])).status_code == 200
+    assert client.get("/v1/me", headers=auth(a["access_token"])).status_code == 401
+    me(client, b["access_token"])
+    c = login(client, email)
+    assert (
+        client.delete(f"/v1/me/sessions/{c['session_id']}", headers=auth(b["access_token"])).status_code
+        == 200
+    )
+    assert client.get("/v1/me", headers=auth(c["access_token"])).status_code == 401
+    assert client.post("/v1/auth/logout-all", headers=auth(b["access_token"])).status_code == 200
+    assert client.get("/v1/me", headers=auth(b["access_token"])).status_code == 401
+    assert client.get("/v1/me", headers={"authorization": "Bearer nonsense"}).status_code == 401
+    assert client.get("/v1/me").status_code == 401
+
+
+# ---------------------------------------------------------------- MFA
+
+
+def test_mfa_codes_are_single_use_per_step_and_recovery_codes_once(
+    client: TestClient, super_engine: Engine
+) -> None:
+    email, t = new_user(client)
+    secret, codes = enable_mfa(client, t["access_token"])
+    assert len(codes) == 10
+    with super_engine.connect() as conn:
+        stored = conn.execute(
+            text("SELECT mfa_totp_secret, mfa_last_step FROM codify.users WHERE email_norm = :e"),
+            {"e": email},
+        ).one()
+    assert secret not in stored.mfa_totp_secret and stored.mfa_totp_secret.startswith("v1.k1.")
+    activation_step = stored.mfa_last_step
+
+    step1 = client.post("/v1/auth/login", json={"email": email, "password": PW}).json()
+    assert step1["status"] == "mfa_required" and step1["tokens"] is None
+    # The activation code's step was consumed: the same code cannot sign in (replay).
+    same = totp.code_at(secret, activation_step)
+    assert (
+        client.post("/v1/auth/mfa/verify", json={"mfa_token": step1["mfa_token"], "code": same}).status_code
+        == 401
+    )
+    nxt = totp.code_at(secret, activation_step + 1)
+    ok = client.post("/v1/auth/mfa/verify", json={"mfa_token": step1["mfa_token"], "code": nxt})
+    assert ok.status_code == 200, ok.text
+    assert me(client, ok.json()["access_token"])["session"]["auth_level"] == "mfa"
+    # The challenge token is single use.
+    assert (
+        client.post("/v1/auth/mfa/verify", json={"mfa_token": step1["mfa_token"], "code": nxt}).status_code
+        == 401
+    )
+
+    step2 = client.post("/v1/auth/login", json={"email": email, "password": PW}).json()
+    replay = client.post("/v1/auth/mfa/verify", json={"mfa_token": step2["mfa_token"], "code": nxt})
+    assert replay.status_code == 401 and replay.json()["error"]["code"] == "invalid_code"
+    rc = client.post("/v1/auth/mfa/verify", json={"mfa_token": step2["mfa_token"], "recovery_code": codes[0]})
+    assert rc.status_code == 200, rc.text
+    step3 = client.post("/v1/auth/login", json={"email": email, "password": PW}).json()
+    again = client.post(
+        "/v1/auth/mfa/verify", json={"mfa_token": step3["mfa_token"], "recovery_code": codes[0]}
+    )
+    assert again.status_code == 401
+    with super_engine.connect() as conn:
+        failures = conn.execute(
+            text(
+                "SELECT count(*) FROM codify.auth_events e JOIN codify.users u ON u.id = e.user_id"
+                " WHERE u.email_norm = :e AND e.kind = 'mfa.failed'"
+            ),
+            {"e": email},
+        ).scalar_one()
+    assert failures >= 3
+
+
+def test_mfa_attempts_are_rate_limited(
+    app_engine: Engine, factory: sessionmaker[Session], rclient: redis.Redis
+) -> None:
+    client = make_client(app_engine, make_identity(factory, rclient, rl_mfa_per_user=5))
+    email, t = new_user(client)
+    enable_mfa(client, t["access_token"])
+    challenge = client.post("/v1/auth/login", json={"email": email, "password": PW}).json()["mfa_token"]
+    statuses = [
+        client.post("/v1/auth/mfa/verify", json={"mfa_token": challenge, "code": "000000"}).status_code
+        for _ in range(7)
+    ]
+    assert statuses[:4] == [401] * 4 and statuses[-1] == 429
+
+
+def test_mfa_disable_needs_password_and_code(client: TestClient) -> None:
+    email, t = new_user(client)
+    secret, _ = enable_mfa(client, t["access_token"])
+    nxt = totp.code_at(secret, totp.current_step() + 1)
+    bad = client.post(
+        "/v1/me/mfa/disable", headers=auth(t["access_token"]), json={"password": "wrong pw here", "code": nxt}
+    )
+    assert bad.status_code == 401
+    ok = client.post(
+        "/v1/me/mfa/disable", headers=auth(t["access_token"]), json={"password": PW, "code": nxt}
+    )
+    assert ok.status_code == 200, ok.text
+    assert client.post("/v1/auth/login", json={"email": email, "password": PW}).json()["status"] == "ok"
+
+
+# ---------------------------------------------------------------- password reset / account recovery
+
+
+def test_password_reset_is_single_use_revokes_sessions_and_keeps_mfa(
+    client: TestClient, super_engine: Engine
+) -> None:
+    email, t = new_user(client)
+    secret, _ = enable_mfa(client, t["access_token"])
+    known = client.post("/v1/auth/password-reset/request", json={"email": email})
+    unknown = client.post("/v1/auth/password-reset/request", json={"email": addr()})
+    assert known.status_code == unknown.status_code == 202 and known.json() == unknown.json()
+    url = last_email(super_engine, email, "password_reset")["url"]
+    assert url.startswith("https://app.test/reset-password?token=")
+    token = link_token(url)
+
+    weak = client.post("/v1/auth/password-reset/confirm", json={"token": token, "password": "short"})
+    assert weak.status_code == 400  # rejected without consuming the link
+    new_pw = "a brand new long passphrase"
+    assert (
+        client.post("/v1/auth/password-reset/confirm", json={"token": token, "password": new_pw}).status_code
+        == 200
+    )
+    reuse = client.post(
+        "/v1/auth/password-reset/confirm", json={"token": token, "password": "yet another passphrase"}
+    )
+    assert reuse.status_code == 400 and reuse.json()["error"]["code"] == "invalid_token"
+    assert client.get("/v1/me", headers=auth(t["access_token"])).status_code == 401  # sessions revoked
+    assert client.post("/v1/auth/refresh", json={"refresh_token": t["refresh_token"]}).status_code == 401
+    assert client.post("/v1/auth/login", json={"email": email, "password": PW}).status_code == 401
+    after = client.post("/v1/auth/login", json={"email": email, "password": new_pw}).json()
+    assert after["status"] == "mfa_required"  # MFA is still required after a reset
+    assert secret
+
+
+def test_reset_links_expire_and_only_the_newest_works(client: TestClient, super_engine: Engine) -> None:
+    email, _ = new_user(client)
+    client.post("/v1/auth/password-reset/request", json={"email": email})
+    first = link_token(last_email(super_engine, email, "password_reset")["url"])
+    client.post("/v1/auth/password-reset/request", json={"email": email})
+    second = link_token(last_email(super_engine, email, "password_reset")["url"])
+    body = {"password": "a brand new long passphrase"}
+    assert client.post("/v1/auth/password-reset/confirm", json={"token": first, **body}).status_code == 400
+    with super_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE codify.password_resets SET expires_at = now() - interval '1 second'"
+                " WHERE user_id = (SELECT id FROM codify.users WHERE email_norm = :e)"
+            ),
+            {"e": email},
+        )
+    assert client.post("/v1/auth/password-reset/confirm", json={"token": second, **body}).status_code == 400
+
+
+# ---------------------------------------------------------------- workspaces, members, invitations
+
+
+def test_workspace_create_and_switch_check_membership(client: TestClient) -> None:
+    _, a = new_user(client, workspace="Alpha")
+    _, b = new_user(client, workspace="Beta")
+    b_org = me(client, b["access_token"])["workspace"]["id"]
+    created = client.post("/v1/me/workspaces", headers=auth(a["access_token"]), json={"name": "Alpha Two"})
+    assert created.status_code == 201, created.text
+    two = created.json()["access_token"]
+    assert client.get("/v1/workspace", headers=auth(two)).json()["name"] == "Alpha Two"
+    assert {w["name"] for w in me(client, two)["workspaces"]} == {"Alpha", "Alpha Two"}
+    denied = client.post("/v1/auth/switch", headers=auth(a["access_token"]), json={"org_id": b_org})
+    assert denied.status_code == 404 and denied.json()["error"]["message"] == "Not found."
+    # Refresh keeps the switched workspace.
+    r = client.post("/v1/auth/refresh", json={"refresh_token": a["refresh_token"]}).json()
+    assert client.get("/v1/workspace", headers=auth(r["access_token"])).json()["name"] == "Alpha Two"
+
+
+def test_invitation_flow_roles_and_last_owner_protection(client: TestClient, super_engine: Engine) -> None:
+    _, owner = new_user(client, workspace="Team")
+    oh = auth(owner["access_token"])
+    invitee = addr()
+    inv = client.post("/v1/workspace/invitations", headers=oh, json={"email": invitee, "role": "operator"})
+    assert inv.status_code == 201, inv.text
+    token = link_token(last_email(super_engine, invitee, "invitation")["url"])
+    assert (
+        client.post(
+            "/v1/workspace/invitations", headers=oh, json={"email": addr(), "role": "owner"}
+        ).status_code
+        == 403
+    )
+
+    _, stranger = new_user(client)
+    wrong = client.post(
+        "/v1/invitations/accept", headers=auth(stranger["access_token"]), json={"token": token}
+    )
+    assert wrong.status_code == 403
+    signup(client, invitee)
+    it = login(client, invitee)
+    accepted = client.post("/v1/invitations/accept", headers=auth(it["access_token"]), json={"token": token})
+    assert accepted.status_code == 200, accepted.text
+    op = auth(accepted.json()["access_token"])
+    assert client.get("/v1/workspace", headers=op).json() == {
+        **client.get("/v1/workspace", headers=oh).json(),
+        "role": "operator",
+    }
+    assert (
+        client.post(
+            "/v1/invitations/accept", headers=auth(it["access_token"]), json={"token": token}
+        ).status_code
+        == 400
+    )
+
+    # Operators can read members but not manage them, create API keys, or read audit.
+    assert client.get("/v1/workspace/members", headers=op).status_code == 200
+    assert client.get("/v1/workspace/invitations", headers=op).status_code == 403
+    assert client.post("/v1/workspace/api-keys", headers=op, json={"name": "k1"}).status_code == 403
+    assert client.get("/v1/workspace/audit", headers=op).status_code == 403
+
+    members = client.get("/v1/workspace/members", headers=oh).json()
+    owner_id = next(m["user_id"] for m in members if m["role"] == "owner")
+    op_id = next(m["user_id"] for m in members if m["role"] == "operator")
+    last = client.patch(f"/v1/workspace/members/{owner_id}", headers=oh, json={"role": "admin"})
+    assert last.status_code == 409
+    assert (
+        client.patch(f"/v1/workspace/members/{op_id}", headers=oh, json={"role": "viewer"}).status_code == 200
+    )
+    assert client.get("/v1/workspace", headers=op).json()["role"] == "viewer"  # re-read every request
+    assert client.delete(f"/v1/workspace/members/{op_id}", headers=oh).status_code == 200
+    gone = client.get("/v1/workspace", headers=op)
+    assert gone.status_code == 403 and gone.json()["error"]["code"] == "no_workspace"
+    actions = [e["action"] for e in client.get("/v1/workspace/audit", headers=oh).json()]
+    for expected in ("invitation.created", "invitation.accepted", "member.role_changed", "member.removed"):
+        assert expected in actions
+
+
+# ---------------------------------------------------------------- API keys and idempotency
+
+
+def test_api_keys_scoped_logged_rotated_and_revoked(client: TestClient, super_engine: Engine) -> None:
+    _, owner = new_user(client)
+    oh = auth(owner["access_token"])
+    no_attest = client.post(
+        "/v1/workspace/api-keys", headers=oh, json={"name": "Calls", "scopes": ["calls:write"]}
+    )
+    assert no_attest.status_code == 400
+    created = client.post(
+        "/v1/workspace/api-keys", headers=oh, json={"name": "Reader", "expires_in_days": 30}
+    )
+    assert created.status_code == 201, created.text
+    key = created.json()
+    assert key["scopes"] == ["read"] and key["token"].startswith(f"cvk_{key['prefix']}_")
+    listed = client.get("/v1/workspace/api-keys", headers=oh).json()
+    assert listed[0]["token"] is None and key["token"] not in str(listed)
+
+    kh = auth(key["token"])
+    ws = client.get("/v1/workspace", headers=kh)
+    assert ws.status_code == 200 and ws.json()["role"] == "viewer"
+    for path in ("/v1/workspace/members", "/v1/workspace/api-keys", "/v1/me"):
+        assert client.get(path, headers=kh).status_code == 403, path
+    with super_engine.connect() as conn:
+        logged = conn.execute(
+            text("SELECT count(*) FROM codify.api_request_log WHERE key_id = :k"), {"k": key["id"]}
+        ).scalar_one()
+    assert logged >= 4
+
+    rotated = client.post(f"/v1/workspace/api-keys/{key['id']}/rotate", headers=oh)
+    assert rotated.status_code == 200
+    assert client.get("/v1/workspace", headers=kh).status_code == 401  # old secret dead immediately
+    nh = auth(rotated.json()["token"])
+    assert client.get("/v1/workspace", headers=nh).status_code == 200
+    assert client.delete(f"/v1/workspace/api-keys/{key['id']}", headers=oh).status_code == 200
+    assert client.get("/v1/workspace", headers=nh).status_code == 401
+    with super_engine.connect() as conn:
+        stored = conn.execute(
+            text("SELECT key_hash FROM codify.api_keys WHERE id = :k"), {"k": key["id"]}
+        ).scalar_one()
+    assert rotated.json()["token"] not in stored
+
+
+def test_idempotency_keys_replay_without_secrets_and_reject_mismatches(client: TestClient) -> None:
+    _, owner = new_user(client)
+    h = {**auth(owner["access_token"]), "idempotency-key": f"create-key-{uuid.uuid4().hex}"}
+    first = client.post("/v1/workspace/api-keys", headers=h, json={"name": "Once"})
+    second = client.post("/v1/workspace/api-keys", headers=h, json={"name": "Once"})
+    assert first.status_code == second.status_code == 201
+    assert first.json()["id"] == second.json()["id"]
+    assert first.json()["token"] and second.json()["token"] is None
+    assert second.headers["idempotent-replayed"] == "true"
+    assert len(client.get("/v1/workspace/api-keys", headers=auth(owner["access_token"])).json()) == 1
+    mismatch = client.post("/v1/workspace/api-keys", headers=h, json={"name": "Different"})
+    assert mismatch.status_code == 422 and mismatch.json()["error"]["code"] == "idempotency_key_reused"
+
+
+# ---------------------------------------------------------------- cross-tenant matrix
+
+
+def test_cross_tenant_route_matrix_returns_404_for_every_foreign_id(
+    client: TestClient, super_engine: Engine
+) -> None:
+    _, a = new_user(client, workspace="Victim")
+    ah = auth(a["access_token"])
+    a_org = me(client, a["access_token"])["workspace"]["id"]
+    a_user = me(client, a["access_token"])["user"]["id"]
+    a_key = client.post("/v1/workspace/api-keys", headers=ah, json={"name": "Victim key"}).json()
+    invitee = addr()
+    a_inv = client.post(
+        "/v1/workspace/invitations", headers=ah, json={"email": invitee, "role": "viewer"}
+    ).json()
+    _, b = new_user(client, workspace="Attacker")
+    bh = auth(b["access_token"])
+
+    matrix: list[tuple[str, str, dict[str, Any] | None]] = [
+        ("DELETE", f"/v1/me/sessions/{a['session_id']}", None),
+        ("PATCH", f"/v1/workspace/members/{a_user}", {"role": "viewer"}),
+        ("DELETE", f"/v1/workspace/members/{a_user}", None),
+        ("DELETE", f"/v1/workspace/invitations/{a_inv['id']}", None),
+        ("POST", f"/v1/workspace/api-keys/{a_key['id']}/rotate", None),
+        ("DELETE", f"/v1/workspace/api-keys/{a_key['id']}", None),
+        ("POST", "/v1/auth/switch", {"org_id": a_org}),
+    ]
+    templated = {
+        (m, getattr(r, "path", ""))
+        for r in cast(FastAPI, client.app).routes
+        for m in getattr(r, "methods", set())
+        if "{" in getattr(r, "path", "")
+    }
+    covered = {(m, p) for m, p, _ in matrix}
+    for method, path in templated:
+        assert any(m == method and p.startswith(path.split("{", 1)[0]) for m, p in covered), (
+            f"{method} {path} is missing from the cross-tenant matrix"
+        )
+    for method, path, body in matrix:
+        r = client.request(method, path, headers=bh, json=body)
+        assert r.status_code == 404, f"{method} {path} -> {r.status_code} {r.text}"
+        assert r.json()["error"] == {**r.json()["error"], "code": "not_found", "message": "Not found."}
+    # Nothing of A's changed, and B's lists never include A's ids.
+    assert client.get("/v1/workspace", headers=auth(a_key["token"])).status_code == 200
+    me(client, a["access_token"])
+    assert a_key["id"] not in client.get("/v1/workspace/api-keys", headers=bh).text
+    assert a_user not in client.get("/v1/workspace/members", headers=bh).text
+    accept = client.post("/v1/invitations/accept", headers=bh, json={"token": "cvi_" + "x" * 43})
+    assert accept.status_code == 400
+
+
+# ---------------------------------------------------------------- vault key rotation (design §12)
+
+
+def test_vault_rotation_rewraps_without_downtime_then_rejects_the_retired_key(
+    app_engine: Engine, factory: sessionmaker[Session], rclient: redis.Redis, super_engine: Engine
+) -> None:
+    c1 = make_client(app_engine, make_identity(factory, rclient, vault("k1")))
+    email, t = new_user(c1)
+    secret, _ = enable_mfa(c1, t["access_token"])
+
+    def stored_blob() -> str:
+        with super_engine.connect() as conn:
+            blob: str = conn.execute(
+                text("SELECT mfa_totp_secret FROM codify.users WHERE email_norm = :e"), {"e": email}
+            ).scalar_one()
+        return blob
+
+    old_blob = stored_blob()
+    assert Vault.kid_of(old_blob) == "k1"
+
+    rotating = make_identity(factory, rclient, vault("k2", "k1"))
+    c2 = make_client(app_engine, rotating)
+
+    def mfa_login(c: TestClient, offset: int) -> int:
+        ch = c.post("/v1/auth/login", json={"email": email, "password": PW}).json()["mfa_token"]
+        code = totp.code_at(secret, totp.current_step() + offset)
+        return c.post("/v1/auth/mfa/verify", json={"mfa_token": ch, "code": code}).status_code
+
+    assert mfa_login(c2, 1) == 200  # old blobs still open while the new key is active
+    while account.rewrap_stale_secrets(rotating):
+        pass
+    new_blob = stored_blob()
+    assert Vault.kid_of(new_blob) == "k2"
+    assert new_blob.split(".")[3] == old_blob.split(".")[3]  # value not re-encrypted, only re-wrapped
+
+    retired = vault("k2", "k1", retired=frozenset({"k1"}))
+    uid = me(c1, t["access_token"])["user"]["id"]
+    assert retired.open(new_blob, aad=f"user:{uid}:totp") == secret.encode()
+    with pytest.raises(VaultKeyRetiredError):
+        retired.open(old_blob, aad=f"user:{uid}:totp")
+    # Allow a fresh sign-in code in this time step, then prove the app works with k1 retired.
+    with super_engine.begin() as conn:
+        conn.execute(text("UPDATE codify.users SET mfa_last_step = NULL WHERE email_norm = :e"), {"e": email})
+    c3 = make_client(app_engine, make_identity(factory, rclient, retired))
+    assert mfa_login(c3, 0) == 200
+
+
+# ---------------------------------------------------------------- RLS on identity tables
+
+
+USER_TABLES = (
+    "users",
+    "auth_sessions",
+    "refresh_tokens",
+    "mfa_recovery_codes",
+    "password_resets",
+    "auth_events",
+)
+ORG_TABLES = ("memberships", "invitations", "api_keys", "api_request_log", "idempotency_keys")
+
+
+def test_identity_tables_fail_closed_without_context(client: TestClient, app_engine: Engine) -> None:
+    new_user(client)
+    with app_engine.connect() as conn:
+        for t in (*USER_TABLES, *ORG_TABLES):
+            assert conn.execute(text(f"SELECT count(*) FROM {t}")).scalar_one() == 0, t
+        with pytest.raises(DBAPIError, match="permission denied"):
+            conn.execute(text("SELECT count(*) FROM email_outbox"))
+        conn.rollback()
+        with pytest.raises(DBAPIError, match="permission denied"):
+            conn.execute(text("SELECT count(*) FROM ops_audit_log"))
+        conn.rollback()
+        with pytest.raises(DBAPIError, match="row-level security"):
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, email, email_norm, name, password_hash)"
+                    " VALUES (gen_random_uuid(), 'x@y.zz', 'x@y.zz', 'X', 'h')"
+                )
+            )
+        conn.rollback()
+
+
+def test_ops_role_reads_only_through_audited_functions(
+    client: TestClient, ops_engine: Engine, app_engine: Engine, super_engine: Engine
+) -> None:
+    new_user(client, workspace="Ops visible")
+    with ops_engine.connect() as conn:
+        with pytest.raises(DBAPIError, match="permission denied"):
+            conn.execute(text("SELECT count(*) FROM organizations"))
+        conn.rollback()
+        with pytest.raises(DBAPIError, match="reason"):
+            conn.execute(text("SELECT * FROM ops_org_overview('short')"))
+        conn.rollback()
+        reason = f"support ticket {uuid.uuid4().hex[:8]}"
+        rows = conn.execute(text("SELECT * FROM ops_org_overview(:r)"), {"r": reason}).all()
+        conn.commit()
+    assert any(r.name == "Ops visible" for r in rows)
+    with super_engine.connect() as conn:
+        audited = conn.execute(
+            text("SELECT db_user FROM codify.ops_audit_log WHERE reason = :r"), {"r": reason}
+        ).scalar_one()
+    assert audited == "codify_ops"
+    with app_engine.connect() as conn, pytest.raises(DBAPIError, match="permission denied"):
+        conn.execute(text("SELECT * FROM ops_org_overview('a valid looking reason')"))
