@@ -34,7 +34,7 @@ def _members_total(s: Session, p: Principal) -> dict[str, Any]:
 
 
 def _members_by_role(s: Session, p: Principal) -> dict[str, Any]:
-    rows = dict(
+    rows: dict[str, int] = dict(
         s.execute(
             text("SELECT role, count(*) FROM memberships WHERE org_id = :o GROUP BY role"), {"o": p.org_id}
         ).all()

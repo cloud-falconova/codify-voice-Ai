@@ -31,8 +31,9 @@ Folder names follow each skill's `name` field, as Kiro requires (the two Vercel 
   win where they differ, e.g. the fixed ivory/charcoal/orange palette and restrained neumorphism.
 - **Not imported** (size or irrelevance to a Next.js web app): ui-ux-pro-max's upstream test suite,
   `google-fonts.csv`, `google-font-licenses.json`, `phosphor-icons-upstream.json`,
-  `data-provenance.json`, `motion-principles.csv` (absent at the pinned commit), and stack CSVs for
+  `data-provenance.json` and stack CSVs for
   non-web frameworks. Font lookups that need the Google catalog therefore return no data.
+  (`motion-principles.csv` is referenced by the scripts but does not exist at the pinned commit.)
 - **Excluded from product tooling.** Ruff and CodeQL skip `.kiro/skills/`; Docker images do not include
   `.kiro/`.
 
