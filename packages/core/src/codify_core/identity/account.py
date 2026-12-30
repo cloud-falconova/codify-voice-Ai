@@ -133,7 +133,7 @@ def begin_mfa(idn: Identity, actor: Actor) -> Enrollment:
 
 
 def activate_mfa(idn: Identity, actor: Actor, code: str) -> list[str]:
-    idn.limiter.hit("mfa_user", str(actor.user_id), limit=idn.settings.rl_mfa_per_user, window_seconds=300)
+    idn.limiter.hit_id("mfa_user", actor.user_id, limit=idn.settings.rl_mfa_per_user, window_seconds=300)
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
         if u.mfa_totp_secret:
@@ -157,7 +157,7 @@ def activate_mfa(idn: Identity, actor: Actor, code: str) -> list[str]:
 
 
 def disable_mfa(idn: Identity, actor: Actor, *, password: str, code: str) -> None:
-    idn.limiter.hit("mfa_user", str(actor.user_id), limit=idn.settings.rl_mfa_per_user, window_seconds=300)
+    idn.limiter.hit_id("mfa_user", actor.user_id, limit=idn.settings.rl_mfa_per_user, window_seconds=300)
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
         if not passwords.verify_password(u.password_hash, password):
@@ -177,7 +177,7 @@ def disable_mfa(idn: Identity, actor: Actor, *, password: str, code: str) -> Non
 
 
 def regenerate_recovery_codes(idn: Identity, actor: Actor, code: str) -> list[str]:
-    idn.limiter.hit("mfa_user", str(actor.user_id), limit=idn.settings.rl_mfa_per_user, window_seconds=300)
+    idn.limiter.hit_id("mfa_user", actor.user_id, limit=idn.settings.rl_mfa_per_user, window_seconds=300)
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
         if not u.mfa_totp_secret:

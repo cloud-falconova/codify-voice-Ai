@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import uuid
 from typing import Any, Protocol
 
 from codify_core.errors import DomainError
@@ -49,8 +50,14 @@ class RateLimiter:
         return f"{self._ns}:{bucket}:{h}"
 
     def hit(self, bucket: str, subject: str, *, limit: int, window_seconds: int) -> None:
-        """Count one attempt; raise RateLimitedError once the window's limit is exceeded."""
-        key = self._key(bucket, subject)
+        """Count one attempt for a sensitive subject (email, IP); raise once over the limit."""
+        self._count(self._key(bucket, subject), limit, window_seconds)
+
+    def hit_id(self, bucket: str, ident: uuid.UUID, *, limit: int, window_seconds: int) -> None:
+        """Same, for an opaque internal id (not sensitive, so it is used as is)."""
+        self._count(f"{self._ns}:{bucket}:id:{ident}", limit, window_seconds)
+
+    def _count(self, key: str, limit: int, window_seconds: int) -> None:
         try:
             pipe = self._r.pipeline(transaction=True)
             pipe.incr(key)

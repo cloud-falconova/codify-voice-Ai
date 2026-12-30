@@ -201,7 +201,7 @@ class Identity:
             user_id, jti = self.signer.verify_mfa_challenge(mfa_token)
         except InvalidTokenError:
             raise UnauthenticatedError("Your sign-in expired. Please sign in again.") from None
-        self.limiter.hit("mfa_user", str(user_id), limit=self.settings.rl_mfa_per_user, window_seconds=300)
+        self.limiter.hit_id("mfa_user", user_id, limit=self.settings.rl_mfa_per_user, window_seconds=300)
         accepted = False
         with user_transaction(self.factory, user_id=user_id) as s:
             row = s.execute(
