@@ -139,7 +139,7 @@ test('tenant isolation: user B cannot read or change user A data by direct id', 
   assert.equal(switchTry.status, 404, 'workspace switch checks membership');
 });
 
-test('API contract: draft ETag concurrency, typed field errors, publish preview/confirm, gated endpoints', async () => {
+test('API contract: draft ETag concurrency, typed field errors, publish preview/confirm, gated top-up', async () => {
   const { c, agentId } = await userWithAgent('api@example.test');
   const d = await c.api('GET', `/api/agents/${agentId}/draft`);
   assert.equal(d.headers.get('etag'), '"rev-1"');
@@ -185,7 +185,11 @@ test('API contract: draft ETag concurrency, typed field errors, publish preview/
   });
   assert.equal(again.status, 409);
   assert.equal((await c.api('POST', '/api/billing/topup-intent', {})).status, 501);
-  assert.equal((await c.api('GET', '/api/developers/keys')).status, 501);
+  assert.equal(
+    (await c.api('GET', '/api/developers/keys')).status,
+    200,
+    'developer keys are implemented (dashboard session)',
+  );
   const conns = await c.api('GET', '/api/connectors');
   assert.ok(!conns.text.includes('whsec_'), 'secrets never returned');
   const reh = await c.api('POST', '/api/rehearsals', {

@@ -31,6 +31,8 @@ export interface RuntimeConfig {
   contextType: 'call' | 'rehearsal';
   contextId: string;
   variables: Record<string, string>;
+  /** Set only when the workspace enabled caller memory and this caller has prior calls. */
+  returningCaller?: { name: string | null; calls: number } | null;
 }
 
 export interface ConvState {
@@ -137,7 +139,12 @@ export function greet(cfg: RuntimeConfig): TurnResult {
   const started = performance.now();
   const loc = state.locale;
   const g = cfg.snapshot.locales.find((l) => l.code === loc)?.greeting ?? '';
-  const reply = [cfg.snapshot.settings.disclosure, interpolate(g, cfg)]
+  const welcome = cfg.returningCaller
+    ? say('welcomeBack', loc, {
+        name: cfg.returningCaller.name ? `, ${cfg.returningCaller.name}` : '',
+      })
+    : '';
+  const reply = [cfg.snapshot.settings.disclosure, welcome, interpolate(g, cfg)]
     .filter((s) => s.trim())
     .join(' ');
   state.lastAgentText = reply;

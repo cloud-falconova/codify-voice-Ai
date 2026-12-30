@@ -8,6 +8,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listMemberships, resolveSession } from '../domain/auth.ts';
+import {
+  authenticateApiKey,
+  logApiRequest,
+  type KeyPrincipal,
+  type Scope,
+} from '../domain/apikeys.ts';
 import type { Ctx } from '../domain/context.ts';
 import { randomToken, safeEqual } from '../lib/crypto.ts';
 import { cookie, csrfFor, PRE_COOKIE, SESSION_COOKIE } from './cookies.ts';
@@ -46,7 +52,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'same-origin',
-  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  'permissions-policy': 'camera=(), microphone=(self), geolocation=()',
   'cross-origin-opener-policy': 'same-origin',
 };
 
@@ -70,6 +76,26 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** Which scope an API-key request needs; null = dashboard-only endpoint. */
+export function requiredScope(method: string, path: string): Scope | null {
+  if (
+    path.startsWith('/api/exports') ||
+    path.startsWith('/api/developers') ||
+    path.startsWith('/api/privacy') ||
+    path.startsWith('/api/auth')
+  )
+    return null;
+  if (path === '/api/mcp') return 'read';
+  if (method === 'GET' || method === 'HEAD') return 'read';
+  if (path.startsWith('/api/call-jobs') || path === '/api/inbound/simulate') return 'calls:write';
+  if (
+    /^\/api\/agents\/[^/]+\/(draft|validate|publish|rollback|pause|evaluate)$/.test(path) ||
+    path.startsWith('/api/rehearsals')
+  )
+    return 'agents:write';
+  return null;
+}
+
 export interface AppServer {
   server: Server;
   router: Router;
@@ -83,6 +109,7 @@ export function createAppServer(ctx: Ctx): AppServer {
   const authLimiter = new RateLimiter(20, 60_000);
   const webhookLimiter = new RateLimiter(300, 60_000);
   const writeLimiter = new RateLimiter(240, 60_000);
+  const keyLimiter = new RateLimiter(120, 60_000);
 
   const handle = async (raw: IncomingMessage, out: ServerResponse): Promise<void> => {
     const requestId = newId();
@@ -95,6 +122,7 @@ export function createAppServer(ctx: Ctx): AppServer {
       headers[k] = Array.isArray(v) ? v.join(', ') : v;
     const isApi = path.startsWith('/api/');
     let res: Res;
+    let keyCtx: KeyPrincipal | null = null;
     const extraCookies: string[] = [];
     const send = (r: Res) => {
       const h: Record<string, string | string[]> = {
@@ -114,6 +142,22 @@ export function createAppServer(ctx: Ctx): AppServer {
         extraCookies,
       );
       if (setCookie.length) h['set-cookie'] = setCookie;
+      if (keyCtx) {
+        h['x-ratelimit-limit'] = '120';
+        logApiRequest(
+          ctx,
+          keyCtx.actor.orgId,
+          keyCtx.keyId,
+          path === '/api/mcp' ? 'mcp' : 'rest',
+          method,
+          path,
+          r.status,
+          Date.now() - started,
+          requestId,
+        );
+      }
+      // Unread request bodies (e.g. 413) poison keep-alive sockets: close the connection.
+      if (r.status === 413 || !raw.complete) h['connection'] = 'close';
       out.writeHead(r.status, h);
       out.end(method === 'HEAD' ? undefined : r.body);
       log('info', 'request', {
@@ -159,8 +203,31 @@ export function createAppServer(ctx: Ctx): AppServer {
       } else if (rawBody && ctype.includes('application/x-www-form-urlencoded'))
         body = parseNested(new URLSearchParams(rawBody));
 
-      const cookies = parseCookies(headers.cookie);
-      const auth = resolveSession(ctx, cookies[SESSION_COOKIE]);
+      const bearer = /^Bearer\s+(cvk_\S+)$/i.exec(headers.authorization ?? '')?.[1];
+      let apiKey: KeyPrincipal | null = null;
+      if (isApi && bearer) {
+        apiKey = authenticateApiKey(ctx, bearer);
+        if (!apiKey)
+          throw new AppError(401, 'invalid_api_key', 'API key is invalid, expired or revoked.');
+        keyCtx = apiKey;
+        if (!keyLimiter.allow(apiKey.keyId))
+          throw new AppError(
+            429,
+            'rate_limited',
+            'API rate limit: 120 requests per minute per key.',
+          );
+        const need = requiredScope(method, path);
+        if (!need)
+          throw new AppError(
+            403,
+            'not_allowed_for_api_keys',
+            'This endpoint is only available to signed-in users in the dashboard.',
+          );
+        if (!apiKey.scopes.includes(need))
+          throw new AppError(403, 'insufficient_scope', `This key needs the ${need} scope.`);
+      }
+      const cookies = apiKey ? {} : parseCookies(headers.cookie);
+      const auth = apiKey ? null : resolveSession(ctx, cookies[SESSION_COOKIE]);
       let pre = cookies[PRE_COOKIE];
       if (!auth && !pre) {
         pre = randomToken(16);
@@ -183,12 +250,13 @@ export function createAppServer(ctx: Ctx): AppServer {
         requestId,
         ip,
         auth,
+        apiKey,
         csrfToken,
       };
 
       const selfAuthenticated =
         path.startsWith('/api/webhooks/') || path.startsWith('/api/internal/');
-      if (method !== 'GET' && method !== 'HEAD') {
+      if (method !== 'GET' && method !== 'HEAD' && !apiKey) {
         if (selfAuthenticated) {
           if (!webhookLimiter.allow(`${ip}:${path}`))
             throw new AppError(429, 'rate_limited', 'Too many requests.');
@@ -266,5 +334,9 @@ export function createAppServer(ctx: Ctx): AppServer {
       rs.end();
     });
   });
+  // Keep-alive longer than typical load-balancer idle timeouts to avoid reset races; bound slow clients.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 30_000;
   return { server, router, memberships: (u) => listMemberships(ctx, u) };
 }

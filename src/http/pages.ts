@@ -29,7 +29,6 @@ import { escapeHtml, h, type Safe } from '../ui/html.ts';
 import { authLayout, shell } from '../ui/layout.ts';
 import {
   billingPage,
-  gatedPage,
   searchPage,
   settingsPage,
   supportPage,
@@ -61,6 +60,10 @@ import {
   leadsPage,
   performancePage,
 } from '../ui/pages/results.ts';
+import { registerPlatformPages } from './platformPages.ts';
+import * as teachSvc from '../domain/teach.ts';
+import * as account from '../domain/account.ts';
+import * as credentialsSvc from '../domain/credentials.ts';
 import { actorOf, html, redirect, type Req, type Res, type Router } from './router.ts';
 import { cookie, PRE_COOKIE, SESSION_COOKIE } from './cookies.ts';
 
@@ -646,6 +649,19 @@ export function registerPages(r: Router): void {
         ),
         { status: 400 },
       );
+    const brief = str(req.body.brief).trim();
+    if (brief.length >= 6) {
+      const t = await withForm(() => teachSvc.teach(ctx, actorOf(req), res.value.id, brief));
+      if (t.ok) {
+        teachSvc.applyTeachDraft(ctx, actorOf(req), res.value.id, t.value.id, {
+          facts: t.value.proposal.facts.map((f) => f.id),
+          rules: t.value.proposal.rules.map((x) => x.id),
+        });
+        return redirect(
+          `/app/agents/${res.value.id}/build?tab=knowledge&notice=created&msg=${encodeURIComponent(`${t.value.proposal.facts.length} fact(s) and ${t.value.proposal.rules.length} rule(s) were drafted from your brief. Review and approve them below.`)}`,
+        );
+      }
+    }
     return redirect(`/app/agents/${res.value.id}/build?tab=knowledge&notice=created`);
   });
   r.get('/app/agents/:id/build', (ctx, req) => {
@@ -797,6 +813,48 @@ export function registerPages(r: Router): void {
     }
     knowledge.reindexDocument(ctx, actorOf(req), req.params.id, req.params.doc);
     return redirect(`/app/agents/${req.params.id}/build?tab=knowledge&notice=reindex`);
+  });
+
+  r.post('/app/agents/:id/teach', async (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    const res = await withForm(() =>
+      teachSvc.teach(ctx, actorOf(req), req.params.id, str(req.body.text)),
+    );
+    if (!res.ok)
+      return page(
+        ctx,
+        req,
+        'Builder',
+        'agents',
+        buildPage(
+          buildData(ctx, req, req.params.id, 'knowledge', {
+            fields: res.error.fields,
+            message: res.error.message,
+          }),
+        ),
+        { status: 400 },
+      );
+    return page(
+      ctx,
+      req,
+      'Builder',
+      'agents',
+      buildPage(buildData(ctx, req, req.params.id, 'knowledge', { teach: res.value })),
+    );
+  });
+  r.post('/app/agents/:id/teach/:tid/apply', (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    const sel = (v: unknown) =>
+      Array.isArray(v) ? v.map(String) : typeof v === 'string' ? [v] : [];
+    const out = teachSvc.applyTeachDraft(ctx, actorOf(req), req.params.id, req.params.tid, {
+      facts: sel(req.body.facts),
+      rules: sel(req.body.rules),
+    });
+    return redirect(
+      `/app/agents/${req.params.id}/build?tab=knowledge&notice=draft_saved&msg=${encodeURIComponent(`${out.added} item(s) added as drafts. Approve them to deploy.`)}`,
+    );
   });
 
   // ---- rehearse
@@ -1316,7 +1374,18 @@ export function registerPages(r: Router): void {
   const leadsData = (ctx: Ctx, req: Req, extra: Partial<Parameters<typeof leadsPage>[0]> = {}) => {
     const actor = actorOf(req);
     const f = query(req);
+    const all = leadsSvc.listLeads(ctx, actor, {});
+    const view = (['list', 'pipeline', 'cards'].includes(f.view ?? '') ? f.view : 'list') as 'list';
     return {
+      summary: {
+        total: all.length,
+        qualified: all.filter((l) => l.status === 'qualified').length,
+        pendingCallbacks: ctx.db.get<{ n: number }>(
+          "SELECT COUNT(*) n FROM callback_tasks WHERE org_id = ? AND status = 'open'",
+          actor.orgId,
+        )!.n,
+      },
+      view,
       rows: leadsSvc.listLeads(ctx, actor, f),
       filters: f,
       open: f.open ? leadsSvc.getLead(ctx, actor, f.open) : null,
@@ -1406,6 +1475,13 @@ export function registerPages(r: Router): void {
     if (g) return g;
     const actor = actorOf(req);
     const f = query(req);
+    if (f.range === '7' || f.range === '30') {
+      const now = ctx.clock.now();
+      f.from = new Date(now.getTime() - (Number(f.range) - 1) * 86400000)
+        .toISOString()
+        .slice(0, 10);
+      f.to = now.toISOString().slice(0, 10);
+    }
     return page(
       ctx,
       req,
@@ -1420,9 +1496,13 @@ export function registerPages(r: Router): void {
   });
 
   // ---- billing
-  const billingData = (ctx: Ctx, req: Req, error?: string) => {
+  const billingData = (ctx: Ctx, req: Req, error?: string, fields?: Record<string, string>) => {
     const actor = actorOf(req);
     return {
+      spent24h: account.spentLast24h(ctx, actor.orgId),
+      byAgent: account.spendByAgent(ctx, actor.orgId),
+      profile: account.getBillingProfile(ctx, actor.orgId),
+      fields,
       balance: billing.balance(ctx, actor.orgId),
       ledger: billing.ledger(ctx, actor.orgId),
       rate: billing.rateFor(ctx, actor.orgId),
@@ -1467,7 +1547,17 @@ export function registerPages(r: Router): void {
   // ---- settings
   const settingsData = (ctx: Ctx, req: Req, extra: Partial<SettingsData> = {}): SettingsData => {
     const actor = actorOf(req);
-    const tabs = ['profile', 'organization', 'members', 'compliance', 'connections', 'audit'];
+    const tabs = [
+      'profile',
+      'organization',
+      'preferences',
+      'members',
+      'compliance',
+      'callers',
+      'credentials',
+      'connections',
+      'audit',
+    ];
     const tab = (
       tabs.includes(req.query.get('tab') ?? '') ? req.query.get('tab') : 'organization'
     ) as SettingsData['tab'];
@@ -1489,6 +1579,23 @@ export function registerPages(r: Router): void {
       connections: connectors.listConnections(ctx, actor.orgId),
       rotatedSecret: null,
       audit: can(actor.role, 'audit.read') ? listAudit(ctx, actor.orgId, 100) : [],
+      prefs: ctx.db.get<{
+        caller_memory: number;
+        default_locale: string;
+        notify_new_results: number;
+      }>(
+        'SELECT caller_memory, default_locale, notify_new_results FROM org_settings WHERE org_id = ?',
+        actor.orgId,
+      )!,
+      callers: account.rememberedCallers(ctx, actor),
+      credentials: can(actor.role, 'credentials.manage')
+        ? credentialsSvc.listCredentials(ctx, actor)
+        : [],
+      actions: can(actor.role, 'credentials.manage')
+        ? credentialsSvc.listHttpActions(ctx, actor)
+        : [],
+      actionTest: null,
+      bulkResult: null,
       can: {
         settings: can(actor.role, 'settings.manage'),
         members: can(actor.role, 'members.manage'),
@@ -1706,6 +1813,165 @@ export function registerPages(r: Router): void {
     );
   });
 
+  r.get('/app/billing/statement.csv', (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    return {
+      status: 200,
+      headers: {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': 'attachment; filename="codify-statement.csv"',
+      },
+      body: account.statementCsv(ctx, actorOf(req)),
+    };
+  });
+  r.post('/app/billing/profile', async (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    const b = req.body;
+    const res = await withForm(() =>
+      account.saveBillingProfile(ctx, actorOf(req), {
+        legalName: str(b.legalName),
+        stateCode: str(b.stateCode),
+        gstin: str(b.gstin),
+        address: str(b.address),
+      }),
+    );
+    if (!res.ok)
+      return page(
+        ctx,
+        req,
+        'Billing',
+        'billing',
+        billingPage(billingData(ctx, req, res.error.message, res.error.fields)),
+        { status: 400 },
+      );
+    return redirect('/app/billing?notice=saved');
+  });
+  const settingsForm = async (
+    ctx: Ctx,
+    req: Req,
+    tab: string,
+    fn: () => unknown,
+    okNotice = 'saved',
+  ) => {
+    req.query.set('tab', tab);
+    const res = await withForm(fn);
+    if (!res.ok)
+      return page(
+        ctx,
+        req,
+        'Settings',
+        'settings',
+        settingsPage(
+          settingsData(ctx, req, { fields: res.error.fields, message: res.error.message }),
+        ),
+        { status: 400 },
+      );
+    return redirect(`/app/settings?tab=${tab}&notice=${okNotice}`);
+  };
+  r.post('/app/settings/password', async (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    return settingsForm(ctx, req, 'profile', () =>
+      account.changePassword(
+        ctx,
+        actorOf(req),
+        req.auth!.sessionId,
+        str(req.body.currentPassword),
+        str(req.body.newPassword),
+      ),
+    );
+  });
+  r.post('/app/settings/preferences', async (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    return settingsForm(ctx, req, 'preferences', () =>
+      account.updatePreferences(ctx, actorOf(req), {
+        callerMemory: str(req.body.callerMemory) === 'on',
+        defaultLocale: str(req.body.defaultLocale),
+        notifyNewResults: str(req.body.notifyNewResults) === 'on',
+      }),
+    );
+  });
+  r.post('/app/settings/dnc/bulk', async (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    req.query.set('tab', 'compliance');
+    const res = await withForm(() =>
+      account.bulkAddSuppression(ctx, actorOf(req), str(req.body.numbers), str(req.body.reason)),
+    );
+    if (!res.ok)
+      return page(
+        ctx,
+        req,
+        'Settings',
+        'settings',
+        settingsPage(
+          settingsData(ctx, req, { fields: res.error.fields, message: res.error.message }),
+        ),
+        { status: 400 },
+      );
+    return page(
+      ctx,
+      req,
+      'Settings',
+      'settings',
+      settingsPage(settingsData(ctx, req, { bulkResult: res.value })),
+    );
+  });
+  r.post('/app/settings/credentials', async (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    return settingsForm(ctx, req, 'credentials', () =>
+      credentialsSvc.createCredential(ctx, actorOf(req), {
+        name: str(req.body.name),
+        secret: str(req.body.secret),
+      }),
+    );
+  });
+  r.post('/app/settings/credentials/:id/revoke', (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    credentialsSvc.revokeCredential(ctx, actorOf(req), req.params.id);
+    return redirect('/app/settings?tab=credentials&notice=saved');
+  });
+  r.post('/app/settings/actions', async (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    const b = req.body;
+    return settingsForm(ctx, req, 'credentials', () =>
+      credentialsSvc.saveHttpAction(ctx, actorOf(req), {
+        name: str(b.name),
+        whenToUse: str(b.whenToUse),
+        method: str(b.method),
+        url: str(b.url),
+        timeoutMs: str(b.timeoutMs),
+        credentialId: str(b.credentialId) || undefined,
+        query: [],
+        headers: str(b.headerName) ? [{ name: str(b.headerName), value: str(b.headerValue) }] : [],
+      }),
+    );
+  });
+  r.post('/app/settings/actions/:id/test', async (ctx, req) => {
+    const g = guard(req);
+    if (g) return g;
+    req.query.set('tab', 'credentials');
+    const out = await credentialsSvc.testHttpAction(
+      ctx,
+      actorOf(req),
+      req.params.id,
+      str(req.body.confirm) === '1',
+    );
+    return page(
+      ctx,
+      req,
+      'Settings',
+      'settings',
+      settingsPage(settingsData(ctx, req, { actionTest: { id: req.params.id, ...out } })),
+    );
+  });
+
   // ---- support & gated
   r.get('/app/support', (ctx, req) => {
     const g = guard(req);
@@ -1748,13 +2014,7 @@ export function registerPages(r: Router): void {
     requeueDeadJob(ctx, req.auth!.orgId!, req.params.id);
     return redirect('/app/support?notice=requeued');
   });
-  for (const key of ['campaigns', 'contacts', 'developers'] as const) {
-    r.get(
-      `/app/${key}`,
-      (ctx, req) =>
-        guard(req) ?? page(ctx, req, key[0].toUpperCase() + key.slice(1), key, gatedPage(key)),
-    );
-  }
+  registerPlatformPages(r, page, guard, noticeOf);
 }
 
 function await_safe<T>(fn: () => T): T | null {

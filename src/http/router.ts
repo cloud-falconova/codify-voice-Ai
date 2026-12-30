@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import type { AuthState } from '../domain/auth.ts';
+import type { KeyPrincipal } from '../domain/apikeys.ts';
 import type { Actor, Ctx } from '../domain/context.ts';
 
 export interface Req {
@@ -17,6 +18,8 @@ export interface Req {
   requestId: string;
   ip: string;
   auth: AuthState | null;
+  /** Set when the request authenticated with a developer API key instead of a session. */
+  apiKey: KeyPrincipal | null;
   csrfToken: string;
 }
 
@@ -101,6 +104,7 @@ export const redirect = (location: string, headers: Res['headers'] = {}): Res =>
 });
 
 export function actorOf(req: Req): Actor {
+  if (req.apiKey) return req.apiKey.actor;
   const a = req.auth!;
   return { userId: a.userId, orgId: a.orgId!, role: a.role!, source: req.isApi ? 'api' : 'web' };
 }

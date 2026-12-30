@@ -14,6 +14,7 @@ import type {
   VersionRow,
 } from '../../domain/agents.ts';
 import type { DocRow } from '../../domain/knowledge.ts';
+import type { TeachProposal } from '../../domain/teach.ts';
 import type { Issue } from '../../domain/publishValidation.ts';
 import {
   SAMPLE_INPUTS,
@@ -172,6 +173,9 @@ ${field({ label: 'Business name callers will hear', name: 'businessName', value:
 ${ALL_LOCALES.map((l) => field({ label: LOCALE_LABELS[l], name: 'locales', type: 'checkbox', checked: locales.includes(l), hint: (SUPPORTED_LOCALES as readonly string[]).includes(l) ? undefined : 'Not evaluated yet; replies fall back to your default language.' }).value.replace('value="on"', `value="${l}"`)).map(raw)}
 ${fields?.locales ? alertBox('danger', fields.locales) : ''}
 </fieldset>
+<fieldset><legend>Describe the business (optional)</legend>
+${field({ label: 'Short brief', name: 'brief', type: 'textarea', rows: 4, value: String(values.brief ?? ''), placeholder: 'Sunrise Dental is open 9 am to 6 pm, Monday to Saturday, at 12 Lake View Road. Cleaning costs ₹800. Never give medical advice.', hint: 'We turn it into draft facts and rules for you to review. Nothing is approved automatically.' })}
+</fieldset>
 <div class="btn-row">${button('Create draft', { variant: 'primary' })}<a class="btn btn-ghost" href="/app/agents">Cancel</a></div>
 </form>`;
 }
@@ -212,6 +216,7 @@ export interface BuildPageData {
   voices: Array<{ id: string; label: string }>;
   connectors: { calendar: string; messaging: string };
   preview?: PublishPreview | null;
+  teach?: { id: string; proposal: TeachProposal } | null;
 }
 
 const err = (d: BuildPageData, path: string) => d.fields?.[path];
@@ -342,6 +347,29 @@ ${raw(
 ${button('Upload for indexing', { variant: 'secondary' })}</form>`
     : ''
 }`,
+  );
+}
+
+function teachCard(d: BuildPageData): Safe {
+  const t = d.teach;
+  if (t) {
+    return card(
+      'Review what the agent learned',
+      h`<p class="hint">Suggestions are generated from your text by a deterministic parser. Untick anything wrong. Selected items are added as <strong>drafts</strong>; approve them in the list above before they can be published.</p>
+<form method="post" action="/app/agents/${d.agent.id}/teach/${t.id}/apply">${csrfField(d.csrf)}
+${t.proposal.facts.length ? h`<h3>Facts (${t.proposal.facts.length})</h3>${t.proposal.facts.map((f) => raw(field({ label: `${f.topic}: “${f.question}” → ${f.answer}`, name: 'facts', type: 'checkbox', checked: true }).value.replace('value="on"', h`value="${f.id}"`.value)))}` : ''}
+${t.proposal.rules.length ? h`<h3 class="mt-2">Rules (${t.proposal.rules.length})</h3>${t.proposal.rules.map((r) => raw(field({ label: r.text, name: 'rules', type: 'checkbox', checked: true }).value.replace('value="on"', h`value="${r.id}"`.value)))}` : ''}
+${t.proposal.ignored.length ? alertBox('warning', `${t.proposal.ignored.length} sentence(s) ignored`, h`They looked like instructions to the AI itself and were not saved: <ul>${t.proposal.ignored.map((x) => h`<li>${x}</li>`)}</ul>`) : ''}
+<div class="btn-row">${button('Add selected as drafts', { variant: 'primary' })}<a class="btn btn-ghost" href="/app/agents/${d.agent.id}/build?tab=knowledge">Discard</a></div></form>`,
+      { variant: 'subtle', id: 'teach' },
+    );
+  }
+  return card(
+    'Teach from text',
+    h`<form method="post" action="/app/agents/${d.agent.id}/teach">${csrfField(d.csrf)}
+${field({ label: 'Tell the agent about the business', name: 'text', type: 'textarea', rows: 5, required: true, placeholder: 'We are open 9 am to 6 pm, Monday to Saturday. Cleaning costs ₹800. Never confirm a booking without checking the calendar.', hint: 'Sentences become fact suggestions; sentences with never/always/must become rules. You review everything before it is saved.' })}
+${button('Suggest facts and rules', { variant: 'secondary' })}</form>`,
+    { id: 'teach' },
   );
 }
 
@@ -575,6 +603,7 @@ ${editable ? '' : raw('</fieldset>')}
   </span>
 </div>
 </form>
+${d.tab === 'knowledge' ? teachCard(d) : ''}
 ${d.tab === 'knowledge' ? documentsCard(d) : ''}
 ${d.tab === 'settings' && d.canPublish ? lifecycleCard(d) : ''}
 </div>
@@ -688,13 +717,23 @@ ${
         `Session · ${s.source === 'version' ? `v${s.version_number}` : 'draft'} · ${s.channel === 'voice_sim' ? 'simulated voice' : 'text'} · ${s.scenario}`,
         h`
 ${s.channel === 'voice_sim' ? alertBox('info', 'Simulated voice session', 'No speech provider is connected, so no audio is recorded or played. Type what the caller says; tick “caller interrupted” to simulate barge-in.') : ''}
-<ol class="transcript" aria-label="Transcript">${s.turns.map((t) => h`<li class="turn turn-${t.speaker}${sel && t.ordinal === sel.ordinal ? ' current' : ''}"><div class="turn-meta"><span>${t.speaker === 'agent' ? 'Agent' : 'Caller'}</span>${t.locale ? h`<span>${t.locale}</span>` : ''}${t.speaker === 'agent' ? h`<a href="/app/agents/${a.id}/rehearse?session=${s.id}&turn=${t.ordinal}">Trace</a>` : ''}</div><p lang="${t.locale?.slice(0, 2) ?? ''}">${t.text || h`<em class="muted">(silence)</em>`}</p></li>`)}</ol>
+<ol class="transcript" aria-label="Transcript">${s.turns.map((t) => h`<li class="turn turn-${t.speaker}${sel && t.ordinal === sel.ordinal ? ' current' : ''}"><div class="turn-meta"><span>${t.speaker === 'agent' ? 'Agent' : 'Caller'}</span>${t.locale ? h`<span>${t.locale}</span>` : ''}${t.speaker === 'agent' ? h`<a href="/app/agents/${a.id}/rehearse?session=${s.id}&turn=${t.ordinal}">Trace</a>` : ''}</div><p lang="${t.locale?.slice(0, 2) ?? ''}"${raw(t.speaker === 'agent' && t.ordinal === agentTurns.at(-1)?.ordinal ? h` data-latest-reply data-locale="${t.locale ?? ''}"`.value : '')}>${t.text || h`<em class="muted">(silence)</em>`}</p></li>`)}</ol>
 ${
   s.status === 'ended'
     ? alertBox('info', 'Conversation ended', 'Reset the scenario to start again.')
     : h`<form method="post" action="/app/agents/${a.id}/rehearse/${s.id}/turn" class="mt-3">${csrfField(d.csrf)}
 ${field({ label: 'Caller says', name: 'text', type: 'textarea', rows: 2, hint: 'Leave empty and send to simulate silence.' })}
 ${s.channel === 'voice_sim' ? field({ label: 'Caller interrupted the previous reply', name: 'interrupted', type: 'checkbox' }) : ''}
+${
+  s.channel === 'voice_sim'
+    ? h`<div class="voice-controls" data-voice data-locale="${s.state.locale}" hidden>
+<button class="btn btn-secondary" type="button" data-voice-mic aria-pressed="false">${icon('wave')}<span>Speak</span></button>
+<label class="field-check"><input type="checkbox" data-voice-autoplay> Read agent replies aloud</label>
+<label class="sr-only" for="voice-lang">Speech language</label><select id="voice-lang" data-voice-lang><option value="te-IN"${raw(s.state.locale === 'te-IN' ? ' selected' : '')}>Telugu</option><option value="en-IN"${raw(s.state.locale === 'en-IN' ? ' selected' : '')}>English (India)</option></select>
+<span class="voice-status" data-voice-status role="status" aria-live="polite"></span></div>
+<p class="hint" data-voice-note hidden>Browser speech uses your browser's built-in recognition and voices; in Chrome, recognition audio is processed by Google. It is a rehearsal aid, not the production voice provider, and Telugu voice availability depends on your device. Speaking while a reply is playing stops it and marks the turn as an interruption.</p>`
+    : ''
+}
 <div class="btn-row">${button('Send', { variant: 'primary', disabled: !d.canRun })}</div>
 <p class="hint mt-2">Sample inputs:</p><div class="btn-row">${SAMPLE_INPUTS.map((x) => button(x.label, { variant: 'ghost', name: 'sample', value: x.text }))}</div>
 </form>`

@@ -33,6 +33,10 @@ export function billingPage(d: {
   csrf: string;
   notice: Safe;
   error?: string;
+  spent24h: number;
+  byAgent: Array<{ agent: string; calls: number; paise: number }>;
+  profile: { gstin: string | null; legal_name: string; state_code: string; address: string } | null;
+  fields?: Record<string, string>;
 }): Safe {
   const b = d.balance;
   return h`${pageHeader('Billing', { subtitle: 'Integer-paise ledger. Reservations hold budget during calls; charges are finalized once per call from deduplicated usage.' })}
@@ -85,13 +89,55 @@ ${card(
 )}
 <div class="grid grid-2 mt-3">
 ${card('Top up', h`<p>${badge('Not available', 'neutral')} No payment provider is integrated. Top-ups require a verified payment gateway, signed payment callbacks, invoices and GST review.</p>${button('Top up', { disabled: true, disabledReason: 'Payment integration is P2 and not configured.' })}`)}
-${card('Invoices', emptyState('No invoices', 'Invoices are generated only for live, paid usage, which is not enabled.'))}
+${card('Statements and invoices', h`<p><a class="btn btn-secondary" href="/app/billing/statement.csv">Download statement (CSV)</a></p><p class="hint">Every ledger entry with running balance, in paise and rupees. Invoices are only issued for live, paid usage, which is not enabled.</p>`)}
+</div>
+<div class="grid grid-2 mt-3">
+${card(
+  'Spending by agent',
+  table(
+    ['Agent', 'Calls', 'Charged'],
+    d.byAgent.map(
+      (a) =>
+        h`<tr><td>${a.agent}</td><td class="num">${a.calls}</td><td class="num">${inr(a.paise)}</td></tr>`,
+    ),
+    { caption: 'Spending by agent', empty: emptyState('No calls yet', '') },
+  ),
+  {
+    actions: h`<span class="muted">Last 24 h: <strong class="tabular">${inr(d.spent24h)}</strong></span>`,
+  },
+)}
+${card(
+  'GST details for invoices',
+  d.canManage
+    ? h`<form method="post" action="/app/billing/profile" novalidate>${csrfField(d.csrf)}
+${field({ label: 'Registered business name', name: 'legalName', value: d.profile?.legal_name ?? '', required: true, error: d.fields?.legalName })}
+<div class="form-grid">${field({ label: 'State code (2 digits)', name: 'stateCode', value: d.profile?.state_code ?? '36', required: true, hint: 'e.g. 36 Telangana, 37 Andhra Pradesh', error: d.fields?.stateCode })}
+${field({ label: 'GSTIN (optional)', name: 'gstin', value: d.profile?.gstin ?? '', error: d.fields?.gstin, hint: 'Format checked only; not verified with the GST network.' })}</div>
+${field({ label: 'Billing address', name: 'address', type: 'textarea', rows: 2, value: d.profile?.address ?? '', required: true, error: d.fields?.address })}
+${button('Save GST details')}</form>`
+    : d.profile
+      ? dl([
+          ['Business', d.profile.legal_name],
+          ['GSTIN', d.profile.gstin ?? '—'],
+          ['State', d.profile.state_code],
+        ])
+      : h`<p class="muted">Not set. Owners can add GST details.</p>`,
+)}
 </div>
 ${d.canManage ? card('Record an adjustment (owner)', h`<form method="post" action="/app/billing/adjust">${csrfField(d.csrf)}<p class="hint">Adjustments are new immutable entries, never edits. Balance cannot go negative.</p><div class="form-grid">${field({ label: 'Amount (paise, negative to debit)', name: 'amountPaise', type: 'number', required: true })}${field({ label: 'Reason', name: 'reason', required: true })}</div>${button('Add adjustment', { confirm: 'Add this ledger adjustment? It cannot be edited later.' })}</form>`) : ''}`;
 }
 
 export interface SettingsData {
-  tab: 'profile' | 'organization' | 'members' | 'compliance' | 'connections' | 'audit';
+  tab:
+    | 'profile'
+    | 'organization'
+    | 'preferences'
+    | 'members'
+    | 'compliance'
+    | 'callers'
+    | 'credentials'
+    | 'connections'
+    | 'audit';
   csrf: string;
   profile: { name: string; email: string; role: string };
   settings: OrgSettings;
@@ -130,6 +176,43 @@ export interface SettingsData {
   connections: Connection[];
   rotatedSecret: string | null;
   audit: AuditRow[];
+  prefs: { caller_memory: number; default_locale: string; notify_new_results: number };
+  callers: Array<{
+    caller: string;
+    calls: number;
+    last_outcome: string | null;
+    last_call: string;
+    name: string | null;
+  }>;
+  credentials: Array<{
+    id: string;
+    name: string;
+    masked: string;
+    created_at: string;
+    revoked_at: string | null;
+    used_by: number;
+  }>;
+  actions: Array<{
+    id: string;
+    name: string;
+    when_to_use: string;
+    method: string;
+    url: string;
+    credential_id: string | null;
+    timeout_ms: number;
+    last_test_at: string | null;
+    last_test_status: string | null;
+  }>;
+  actionTest: {
+    id: string;
+    dryRun: { method: string; url: string; headers: string[] };
+    executed: boolean;
+    status?: number;
+    ms?: number;
+    error?: string;
+    preview?: string;
+  } | null;
+  bulkResult: { added: number; invalid: string[] } | null;
   can: {
     settings: boolean;
     members: boolean;
@@ -151,26 +234,133 @@ export function settingsPage(d: SettingsData): Safe {
   const body = {
     profile: profileTab,
     organization: orgTab,
+    preferences: prefsTab,
     members: membersTab,
     compliance: complianceTab,
+    callers: callersTab,
+    credentials: credentialsTab,
     connections: connectionsTab,
     audit: auditTab,
   }[d.tab](d);
   return h`${pageHeader('Settings', { subtitle: 'Changes apply to the active workspace only and are audited.' })}
 ${d.notice}${d.fields || d.message ? errorSummary(d.fields, d.message) : ''}
-${tabs([t('profile', 'Profile'), t('organization', 'Organization'), t('members', 'Members & roles'), t('compliance', 'Consent, DNC & privacy'), t('connections', 'Connections'), t('audit', 'Audit log')], d.tab, 'Settings sections')}
+${tabs([t('profile', 'Account & security'), t('organization', 'Organization'), t('preferences', 'Preferences'), t('members', 'Members & roles'), t('compliance', 'Consent, DNC & privacy'), t('callers', 'Remembered callers'), t('credentials', 'Credentials & actions'), t('connections', 'Connections'), t('audit', 'Audit log')], d.tab, 'Settings sections')}
 ${body}`;
 }
 
 function profileTab(d: SettingsData): Safe {
-  return card(
-    'Profile',
-    h`${dl([
+  return h`<div class="grid grid-2">${card(
+    'Account',
+    dl([
       ['Name', d.profile.name],
       ['Email', d.profile.email],
       ['Role in this workspace', d.profile.role],
-    ])}<p class="hint mt-2">To change your password, sign out and use “Forgot password”. Email delivery is not configured in this build.</p>`,
-  );
+    ]),
+  )}
+${card(
+  'Change password',
+  h`<form method="post" action="/app/settings/password" novalidate>${csrfField(d.csrf)}
+${field({ label: 'Current password', name: 'currentPassword', type: 'password', required: true, autocomplete: 'current-password', error: d.fields?.currentPassword })}
+${field({ label: 'New password', name: 'newPassword', type: 'password', required: true, autocomplete: 'new-password', hint: 'At least 10 characters with letters and numbers. Your other sessions will be signed out.', error: d.fields?.newPassword })}
+${button('Set password', { variant: 'primary' })}</form>`,
+)}</div>`;
+}
+
+function prefsTab(d: SettingsData): Safe {
+  const p = d.prefs;
+  return h`<form method="post" action="/app/settings/preferences">${csrfField(d.csrf)}<fieldset ${d.can.settings ? '' : 'disabled'}><legend>Workspace preferences</legend>
+${field({
+  label: 'Default language for new agents',
+  name: 'defaultLocale',
+  type: 'select',
+  value: p.default_locale,
+  options: [
+    ['te-IN', 'Telugu'],
+    ['en-IN', 'English (India)'],
+  ],
+})}
+${field({ label: 'Remember callers', name: 'callerMemory', type: 'checkbox', checked: !!p.caller_memory, hint: 'When on, agents greet returning callers (and use their name if they gave it). Callers can still ask to be forgotten through a deletion request.' })}
+${field({ label: 'Show in-app alerts for new results', name: 'notifyNewResults', type: 'checkbox', checked: !!p.notify_new_results, hint: 'Email and WhatsApp notifications need a delivery provider and are not available.' })}
+</fieldset>${d.can.settings ? button('Save preferences', { variant: 'primary' }) : ''}</form>`;
+}
+
+function callersTab(d: SettingsData): Safe {
+  return h`${alertBox(d.prefs.caller_memory ? 'success' : 'info', d.prefs.caller_memory ? 'Caller memory is on' : 'Caller memory is off', d.prefs.caller_memory ? 'Agents greet returning callers. Turn it off in Preferences.' : 'Agents treat every call as new. This list is history only; turn memory on in Preferences.')}
+${table(
+  ['Caller', 'Name', 'Calls', 'Last outcome', 'Last call'],
+  d.callers.map(
+    (c) =>
+      h`<tr><td class="tabular">${c.caller}</td><td>${c.name ?? '—'}</td><td class="num">${c.calls}</td><td>${c.last_outcome ? statusBadge(c.last_outcome) : '—'}</td><td>${time(c.last_call)}</td></tr>`,
+  ),
+  {
+    caption: 'Remembered callers',
+    empty: emptyState('No callers yet', 'Inbound callers appear here after their first call.'),
+  },
+)}`;
+}
+
+function credentialsTab(d: SettingsData): Safe {
+  if (!d.can.connectors)
+    return alertBox('info', 'Admins and owners manage credentials and actions.');
+  const t = d.actionTest;
+  return h`<div class="grid grid-2">
+${card(
+  'Saved credentials',
+  h`${table(
+    ['Name', 'Secret', 'Used by', 'Status', ''],
+    d.credentials.map(
+      (c) =>
+        h`<tr><td>${c.name}</td><td class="tabular">${c.masked}</td><td class="num">${c.used_by}</td><td>${c.revoked_at ? badge('Revoked', 'neutral') : badge('Active', 'success')}</td><td>${c.revoked_at ? '' : h`<form method="post" action="/app/settings/credentials/${c.id}/revoke">${csrfField(d.csrf)}${button('Revoke', { variant: 'ghost', confirm: 'Revoke this credential? Actions using it will stop working.' })}</form>`}</td></tr>`,
+    ),
+    {
+      caption: 'Credentials',
+      empty: emptyState('No credentials', 'Store API tokens here instead of in action headers.'),
+    },
+  )}
+<form method="post" action="/app/settings/credentials" class="mt-3" novalidate>${csrfField(d.csrf)}${field({ label: 'Name', name: 'name', required: true })}${field({ label: 'Key or token', name: 'secret', type: 'password', required: true, autocomplete: 'off', hint: 'Encrypted at rest; never shown again.', error: d.fields?.secret })}${button('Save credential')}</form>`,
+)}
+${card(
+  'Custom HTTP actions',
+  h`<p class="hint">Define an allowed HTTPS endpoint and test it. The deterministic test model does not call custom actions during conversations; agent invocation needs the production LLM integration.</p>
+${table(
+  ['Action', 'Request', 'Last test', ''],
+  d.actions.map(
+    (a) =>
+      h`<tr><td><code>${a.name}</code><br><span class="muted">${a.when_to_use}</span></td><td><code>${a.method} ${a.url}</code></td><td>${a.last_test_status ?? 'Never'}</td><td><form method="post" action="/app/settings/actions/${a.id}/test">${csrfField(d.csrf)}${button('Dry run', { variant: 'ghost' })}</form></td></tr>`,
+  ),
+  { caption: 'HTTP actions', empty: emptyState('No actions', 'Add one below.') },
+)}
+${
+  t
+    ? h`<div class="card card-subtle mt-3"><div class="card-body"><h3>${t.executed ? 'Test result' : 'Dry run (nothing sent)'}</h3>${dl(
+        [
+          ['Method', t.dryRun.method],
+          ['URL', t.dryRun.url],
+          ['Headers', t.dryRun.headers.join(', ')],
+        ],
+      )}
+${t.executed ? (t.error ? alertBox('danger', 'Request failed', t.error) : h`<p class="mt-2">${badge(`HTTP ${t.status}`, (t.status ?? 0) < 400 ? 'success' : 'danger')} in ${t.ms} ms</p><pre class="code">${t.preview ?? ''}</pre>`) : t.error ? alertBox('danger', 'Blocked', t.error) : h`<form method="post" action="/app/settings/actions/${t.id}/test" class="mt-2">${csrfField(d.csrf)}<input type="hidden" name="confirm" value="1">${button('Send real test request', { variant: 'primary', confirm: 'Send one real HTTP request to this URL now?' })}<p class="hint">Private and local addresses are blocked. Redirects are not followed.</p></form>`}</div></div>`
+    : ''
+}
+<form method="post" action="/app/settings/actions" class="mt-3" novalidate>${csrfField(d.csrf)}
+${field({ label: 'Name (lowercase_with_underscores)', name: 'name', required: true })}
+${field({ label: 'When to use it', name: 'whenToUse', type: 'textarea', rows: 2, required: true, error: d.fields?.whenToUse })}
+<div class="form-grid">${field({
+    label: 'Method',
+    name: 'method',
+    type: 'select',
+    value: 'GET',
+    options: [
+      ['GET', 'GET'],
+      ['POST', 'POST'],
+    ],
+  })}${field({ label: 'Timeout (ms)', name: 'timeoutMs', type: 'number', min: 500, max: 10000, value: 4000 })}</div>
+${field({ label: 'URL (https)', name: 'url', required: true, error: d.fields?.url })}
+<div class="form-grid">${field({ label: 'Header name (optional)', name: 'headerName' })}${field({ label: 'Header value', name: 'headerValue', error: d.fields?.headers })}</div>
+${field({ label: 'Credential (sent as Bearer token)', name: 'credentialId', type: 'select', value: '', options: [['', 'None'], ...d.credentials.filter((c) => !c.revoked_at).map((c) => [c.id, c.name] as [string, string])] })}
+${button('Save action')}</form>`,
+)}
+</div>`;
 }
 
 function orgTab(d: SettingsData): Safe {
@@ -256,7 +446,7 @@ function complianceTab(d: SettingsData): Safe {
 <div class="grid grid-2">
 ${card(
   'Do-not-call list',
-  h`${d.can.settings ? h`<form method="post" action="/app/settings/dnc">${csrfField(d.csrf)}<div class="form-grid">${field({ label: 'Phone', name: 'phone', type: 'tel', required: true })}${field({ label: 'Reason', name: 'reason', value: 'Requested by contact' })}</div>${button('Add to DNC')}<p class="hint">Adding a number revokes consent and cancels queued calls immediately.</p></form>` : ''}
+  h`${d.bulkResult ? alertBox(d.bulkResult.invalid.length ? 'warning' : 'success', `${d.bulkResult.added} number(s) added`, d.bulkResult.invalid.length ? h`Not added (invalid): ${d.bulkResult.invalid.join(', ')}` : undefined) : ''}${d.can.settings ? h`<details class="mb-2"><summary>Bulk add</summary><form method="post" action="/app/settings/dnc/bulk">${csrfField(d.csrf)}${field({ label: 'Numbers (one per line or comma separated)', name: 'numbers', type: 'textarea', rows: 4, required: true })}${field({ label: 'Reason', name: 'reason', value: 'Requested by contact' })}${button('Add all')}</form></details>` : ''}${d.can.settings ? h`<form method="post" action="/app/settings/dnc">${csrfField(d.csrf)}<div class="form-grid">${field({ label: 'Phone', name: 'phone', type: 'tel', required: true })}${field({ label: 'Reason', name: 'reason', value: 'Requested by contact' })}</div>${button('Add to DNC')}<p class="hint">Adding a number revokes consent and cancels queued calls immediately.</p></form>` : ''}
 ${table(
   ['Number', 'Reason', 'Added', ''],
   d.suppressions.map(

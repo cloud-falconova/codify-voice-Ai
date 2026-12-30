@@ -58,7 +58,8 @@ export function listLeads(
   const full = can(actor.role, 'contacts.view_full');
   return ctx.db
     .all<LeadRow & { phone_e164: string }>(
-      `SELECT l.*, c.name, c.phone_e164, s.name AS source_name, a.name AS agent_name,
+      `SELECT l.*, c.name, c.phone_e164, COALESCE(s.name, (SELECT 'Campaign · ' || cp.name FROM call_jobs j JOIN campaigns cp ON cp.id = j.campaign_id WHERE j.lead_id = l.id LIMIT 1),
+          CASE WHEN EXISTS (SELECT 1 FROM call_jobs j2 WHERE j2.lead_id = l.id) THEN 'Manual entry' ELSE NULL END) AS source_name, a.name AS agent_name,
         EXISTS(SELECT 1 FROM consent_records cr WHERE cr.contact_id = c.id AND cr.revoked_at IS NULL) AS consent_active
        FROM leads l JOIN contacts c ON c.id = l.contact_id LEFT JOIN lead_sources s ON s.id = l.source_id LEFT JOIN agents a ON a.id = l.agent_id
        WHERE ${where.join(' AND ')} ORDER BY l.updated_at DESC LIMIT 200`,

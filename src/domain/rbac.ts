@@ -25,6 +25,13 @@ const PERMISSIONS = {
   'exports.create': 'admin',
   'privacy.request': 'owner',
   'audit.read': 'admin',
+  'developers.read': 'admin',
+  'developers.manage': 'admin',
+  'campaigns.read': 'viewer',
+  'campaigns.manage': 'admin',
+  'campaigns.launch': 'admin',
+  'contacts.manage': 'operator',
+  'credentials.manage': 'admin',
 } as const satisfies Record<string, Role>;
 
 export type Permission = keyof typeof PERMISSIONS;

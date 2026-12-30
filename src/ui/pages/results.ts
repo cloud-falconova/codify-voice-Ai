@@ -80,6 +80,36 @@ ${field({ label: 'Agent', name: 'agent', type: 'select', value: f.agent ?? '', o
 ${field({ label: 'From', name: 'from', type: 'date', value: f.from ?? '' })}
 ${field({ label: 'To', name: 'to', type: 'date', value: f.to ?? '' })}
 ${field({
+  label: 'Duration',
+  name: 'minDuration',
+  type: 'select',
+  value: f.minDuration ?? '',
+  options: [
+    ['', 'Any length'],
+    ['30', '30 s or longer'],
+    ['60', '1 min or longer'],
+    ['180', '3 min or longer'],
+  ],
+})}
+${field({
+  label: 'Ended',
+  name: 'endReason',
+  type: 'select',
+  value: f.endReason ?? '',
+  options: [
+    ['', 'Any'],
+    ['completed', 'Completed'],
+    ['caller_opt_out', 'Caller opted out'],
+    ['silence_timeout', 'Silence timeout'],
+    ['max_duration', 'Time limit'],
+    ['outside_hours', 'Outside hours'],
+    ['capacity_full', 'Capacity full'],
+    ['no_answer', 'No answer'],
+    ['busy', 'Busy'],
+    ['provider_failed', 'Provider failure'],
+  ],
+})}
+${field({
   label: 'Errors',
   name: 'errors',
   type: 'select',
@@ -210,6 +240,8 @@ ${
 }
 
 export interface LeadsData {
+  summary: { total: number; qualified: number; pendingCallbacks: number };
+  view: 'list' | 'pipeline' | 'cards';
   rows: LeadRow[];
   filters: Record<string, string>;
   open: (LeadRow & { variables: Record<string, string> }) | null;
@@ -226,7 +258,29 @@ export function leadsPage(d: LeadsData): Safe {
   return h`${pageHeader('Leads', { subtitle: 'People who called or were called, with status, consent and the conversation behind each result.' })}
 ${d.notice}
 ${d.exportLink ? alertBox('success', `Export ready (${d.exportLink.rows} rows)`, h`<a href="/api/exports/${d.exportLink.id}?token=${d.exportLink.token}">Download CSV</a> · expires in 10 minutes.`) : ''}
-<form class="filters" method="get" action="/app/results/leads" role="search">
+<div class="grid grid-3 mb-3">${metric('Total leads', String(d.summary.total))}${metric('Qualified', String(d.summary.qualified), 'booked or marked qualified', { variant: 'inverse' })}${metric('Pending callbacks', String(d.summary.pendingCallbacks), 'open human follow-ups', { href: '/app/calling/inbound?tab=messages' })}</div>
+${tabs(
+  [
+    {
+      key: 'list',
+      label: 'List',
+      href: `/app/results/leads${qs(f, { view: 'list', open: null })}`,
+    },
+    {
+      key: 'pipeline',
+      label: 'Pipeline',
+      href: `/app/results/leads${qs(f, { view: 'pipeline', open: null })}`,
+    },
+    {
+      key: 'cards',
+      label: 'Cards',
+      href: `/app/results/leads${qs(f, { view: 'cards', open: null })}`,
+    },
+  ],
+  d.view,
+  'Lead views',
+)}
+<form class="filters" method="get" action="/app/results/leads" role="search"><input type="hidden" name="view" value="${d.view}">
 ${field({ label: 'Search name', name: 'q', type: 'search', value: f.q ?? '' })}
 ${field({ label: 'Status', name: 'status', type: 'select', value: f.status ?? '', options: [['', 'All'], ...LEAD_STATUSES.map((s) => [s, s.replace(/_/g, ' ')] as [string, string])] })}
 ${field({
@@ -243,20 +297,63 @@ ${field({
 })}
 ${button('Apply')}<a class="btn btn-ghost" href="/app/results/leads">Reset</a></form>
 ${d.canExport ? h`<form method="post" action="/app/results/leads/export${qs(f, { open: null })}" class="mb-2">${csrfField(d.csrf)}${button('Export CSV (filtered)')}</form>` : ''}
-${table(
-  ['Name', 'Phone', 'Status', 'Source', 'Agent', 'Consent', 'Updated'],
-  d.rows.map(
-    (l) =>
-      h`<tr${raw(f.open === l.id ? ' class="selected"' : '')}><td><a href="/app/results/leads${qs(f, { open: l.id })}">${l.name}</a></td><td class="tabular">${l.phone}</td><td>${statusBadge(l.status)}</td><td>${l.source_name ?? 'Inbound call'}</td><td>${l.agent_name ?? '—'}</td><td>${l.consent_active ? badge('Active', 'success') : badge('None / revoked', 'neutral')}</td><td>${time(l.updated_at)}</td></tr>`,
-  ),
-  {
-    caption: 'Leads',
-    empty: emptyState(
-      'No leads yet',
-      'Leads come from simulated inbound calls and instant-call sources.',
-    ),
-  },
-)}`;
+${
+  d.view === 'pipeline'
+    ? leadPipeline(d)
+    : d.view === 'cards'
+      ? leadCards(d)
+      : table(
+          ['Name', 'Phone', 'Status', 'Source', 'Agent', 'Consent', 'Updated'],
+          d.rows.map(
+            (l) =>
+              h`<tr${raw(f.open === l.id ? ' class="selected"' : '')}><td><a href="/app/results/leads${qs(f, { open: l.id })}">${l.name}</a></td><td class="tabular">${l.phone}</td><td>${statusBadge(l.status)}</td><td>${l.source_name ?? 'Inbound call'}</td><td>${l.agent_name ?? '—'}</td><td>${l.consent_active ? badge('Active', 'success') : badge('None / revoked', 'neutral')}</td><td>${time(l.updated_at)}</td></tr>`,
+          ),
+          {
+            caption: 'Leads',
+            empty: emptyState(
+              'No leads yet',
+              'Leads come from simulated inbound calls, instant sources and campaigns.',
+            ),
+          },
+        )
+}`;
+}
+
+const PIPELINE: Array<[string, string[]]> = [
+  ['New & queued', ['new', 'queued']],
+  ['Contacted', ['contacted']],
+  ['Callback', ['callback']],
+  ['Qualified', ['qualified']],
+  ['Closed', ['unqualified', 'failed', 'do_not_call']],
+];
+
+function leadCardItem(l: LeadRow, f: Record<string, string>): Safe {
+  return h`<li class="lead-card"><a href="/app/results/leads${qs(f, { open: l.id })}"><strong>${l.name}</strong></a><span class="tabular muted">${l.phone}</span><span>${statusBadge(l.status)} ${l.priority === 'high' ? badge('High priority', 'accent') : ''}</span><span class="muted">${l.source_name ?? 'Inbound call'} · ${time(l.updated_at)}</span></li>`;
+}
+
+function leadPipeline(d: LeadsData): Safe {
+  return h`<div class="pipeline">${PIPELINE.map(([label, statuses]) => {
+    const items = d.rows.filter((l) => statuses.includes(l.status));
+    return h`<section class="pipeline-col" aria-label="${label}"><h2 class="pipeline-title">${label} <span class="count tabular">${items.length}</span></h2>${items.length ? h`<ul class="lead-cards">${items.map((l) => leadCardItem(l, d.filters))}</ul>` : h`<p class="muted">None</p>`}</section>`;
+  })}</div>`;
+}
+
+function leadCards(d: LeadsData): Safe {
+  return d.rows.length
+    ? h`<ul class="lead-cards lead-grid">${d.rows.map((l) => leadCardItem(l, d.filters))}</ul>`
+    : emptyState('No leads yet', 'Leads come from simulated calls, instant sources and campaigns.');
+}
+
+function funnel(m: Metrics): Safe {
+  const steps: Array<[string, number]> = [
+    ['Attempted', m.attempted],
+    ['Connected', m.connected],
+    ['With outcome data', m.outcomeCoverage.numerator],
+    ['Booked', m.qualifiedConversion.numerator],
+  ];
+  const max = Math.max(1, m.attempted);
+  return h`<div class="bar-chart" role="img" aria-label="Funnel: ${steps.map(([l, n]) => `${l} ${n}`).join(', ')}">${steps.map(([l, n], i) => h`<div class="bar-row"><span>${l}</span><svg class="bar-track" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="${i === 3 ? 'bar-fill bar-focus' : 'bar-fill'}" x="0" y="0" height="12" width="${Math.round((n / max) * 100)}"></rect></svg><span class="tabular">${n}</span></div>`)}</div>
+<p class="hint mt-2">Each step is a subset of the previous one. Booked counts verified booking receipts only.</p>`;
 }
 
 export function leadDrawer(d: LeadsData): Safe {
@@ -312,6 +409,17 @@ ${field({
     ['outbound', 'Instant (outbound)'],
   ],
 })}
+${field({
+  label: 'Range',
+  name: 'range',
+  type: 'select',
+  value: f.range ?? '',
+  options: [
+    ['', 'All time / custom'],
+    ['7', 'Last 7 days'],
+    ['30', 'Last 30 days'],
+  ],
+})}
 ${field({ label: 'From', name: 'from', type: 'date', value: f.from ?? '' })}${field({ label: 'To', name: 'to', type: 'date', value: f.to ?? '' })}
 ${button('Apply')}</form>
 <div class="grid grid-4">
@@ -339,6 +447,7 @@ ${table(
 )}`
     : emptyState('No calls in range', 'Run simulated calls to see trends.'),
 )}
+${card('Conversion funnel', funnel(m))}
 ${card(
   'Action results',
   Object.keys(m.actions).length

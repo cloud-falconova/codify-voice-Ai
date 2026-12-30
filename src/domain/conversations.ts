@@ -10,6 +10,8 @@ export interface ConversationFilters {
   outcome?: string;
   agent?: string;
   errors?: string;
+  minDuration?: string;
+  endReason?: string;
   from?: string;
   to?: string;
   sort?: string;
@@ -70,6 +72,15 @@ export function listConversations(
   if (f.to && /^\d{4}-\d{2}-\d{2}$/.test(f.to)) {
     where.push('s.started_at <= ?');
     args.push(`${f.to}T23:59:59.999Z`);
+  }
+  const minD = Number(f.minDuration);
+  if (Number.isFinite(minD) && minD > 0) {
+    where.push('s.duration_sec >= ?');
+    args.push(minD);
+  }
+  if (f.endReason && /^[a-z_]{2,40}$/.test(f.endReason)) {
+    where.push('s.end_reason = ?');
+    args.push(f.endReason);
   }
   const sortCol = SORTS[f.sort ?? ''] ?? 's.started_at';
   const dir = f.order === 'asc' ? 'ASC' : 'DESC';

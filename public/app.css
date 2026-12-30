@@ -1221,3 +1221,121 @@ svg.bar-track .bar-fill {
     display: inline-flex;
   }
 }
+svg.bar-track .bar-focus {
+  fill: var(--brand-orange);
+}
+.field-label {
+  font-weight: 600;
+  font-size: 14px;
+  margin: 0 0 4px;
+}
+.steps {
+  padding-left: 20px;
+}
+.steps li {
+  margin-bottom: 12px;
+}
+.pipeline {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(200px, 1fr));
+  gap: 12px;
+  overflow-x: auto;
+}
+.pipeline-col {
+  background: var(--surface-subtle);
+  border-radius: 12px;
+  padding: 12px;
+  min-height: 160px;
+}
+.pipeline-title {
+  font-size: 15px;
+  margin-bottom: 8px;
+  display: flex;
+  justify-content: space-between;
+}
+.lead-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lead-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+.lead-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+.voice-controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 12px;
+}
+.voice-controls [data-listening='1'] {
+  box-shadow: 0 0 0 3px var(--accent-tint);
+}
+.voice-status {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+@media (max-width: 900px) {
+  .pipeline {
+    grid-template-columns: repeat(5, 80%);
+  }
+}
+/* Checkbox rows: box and label share a line however long the label is. */
+.field-check {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: start;
+}
+.field-check input {
+  margin: 2px 0 0;
+}
+.field-check label {
+  font-weight: 500;
+}
+.field-check .hint,
+.field-check .field-error {
+  grid-column: 2;
+  padding-left: 0;
+}
+/* Rail surface spans the full page height, not just the viewport. */
+.app {
+  background: linear-gradient(
+    to right,
+    var(--surface) 231px,
+    var(--border) 231px,
+    var(--border) 232px,
+    var(--canvas) 232px
+  );
+}
+.rail {
+  border-right: 0;
+  background: transparent;
+}
+@media (max-width: 900px) {
+  .app {
+    background: var(--canvas);
+  }
+  .rail {
+    background: var(--surface);
+  }
+}

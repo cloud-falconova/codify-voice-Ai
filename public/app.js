@@ -174,3 +174,120 @@
     });
   }
 })();
+
+// Rehearsal voice: Web Speech API (browser-provided ASR/TTS). Labelled in the UI as not production.
+(function () {
+  'use strict';
+  var box = document.querySelector('[data-voice]');
+  if (!box) return;
+  var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var synth = window.speechSynthesis;
+  if (!Rec && !synth) return;
+  box.hidden = false;
+  var note = document.querySelector('[data-voice-note]');
+  if (note) note.hidden = false;
+  var mic = box.querySelector('[data-voice-mic]');
+  var auto = box.querySelector('[data-voice-autoplay]');
+  var langSel = box.querySelector('[data-voice-lang]');
+  var status = box.querySelector('[data-voice-status]');
+  var form = box.closest('form');
+  var text = form && form.querySelector('textarea[name="text"]');
+  var interrupted = form && form.querySelector('input[name="interrupted"]');
+  var say = function (t) {
+    if (status) status.textContent = t;
+  };
+  auto.checked = localStorage.getItem('cv-voice-autoplay') === '1';
+  auto.addEventListener('change', function () {
+    localStorage.setItem('cv-voice-autoplay', auto.checked ? '1' : '0');
+  });
+
+  var latest = document.querySelector('[data-latest-reply]');
+  function speak(el) {
+    if (!synth || !el) return;
+    var u = new SpeechSynthesisUtterance(el.textContent.trim());
+    var lang = el.getAttribute('data-locale') || langSel.value;
+    u.lang = lang;
+    var voices = synth.getVoices();
+    var v =
+      voices.find(function (x) {
+        return x.lang === lang;
+      }) ||
+      voices.find(function (x) {
+        return x.lang && x.lang.slice(0, 2) === lang.slice(0, 2);
+      });
+    if (v) u.voice = v;
+    else if (lang === 'te-IN')
+      say('No Telugu voice on this device; reading with the default voice.');
+    u.onstart = function () {
+      say('Playing reply…');
+    };
+    u.onend = function () {
+      say('');
+    };
+    synth.cancel();
+    synth.speak(u);
+  }
+  if (auto.checked && latest && synth) {
+    if (synth.getVoices().length) speak(latest);
+    else
+      synth.onvoiceschanged = function () {
+        synth.onvoiceschanged = null;
+        speak(latest);
+      };
+  }
+
+  if (!Rec) {
+    mic.disabled = true;
+    mic.setAttribute('aria-disabled', 'true');
+    say('Speech recognition is not supported in this browser; type instead.');
+    return;
+  }
+  var rec = null;
+  var listening = false;
+  mic.addEventListener('click', function () {
+    if (listening && rec) {
+      rec.stop();
+      return;
+    }
+    if (synth && synth.speaking) {
+      synth.cancel();
+      if (interrupted) interrupted.checked = true;
+    }
+    rec = new Rec();
+    rec.lang = langSel.value;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    var finalText = '';
+    rec.onstart = function () {
+      listening = true;
+      mic.dataset.listening = '1';
+      mic.setAttribute('aria-pressed', 'true');
+      say('Listening… click again to stop.');
+    };
+    rec.onresult = function (e) {
+      var interim = '';
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+        else interim += e.results[i][0].transcript;
+      }
+      if (text) text.value = (finalText + interim).trim();
+    };
+    rec.onerror = function (e) {
+      say(
+        e.error === 'not-allowed'
+          ? 'Microphone permission was denied.'
+          : 'Speech recognition error: ' + e.error,
+      );
+    };
+    rec.onend = function () {
+      listening = false;
+      mic.dataset.listening = '';
+      mic.setAttribute('aria-pressed', 'false');
+      if (text && finalText.trim()) {
+        say('Sending…');
+        form.requestSubmit(form.querySelector('button[type="submit"]:not([name])'));
+      } else say('');
+    };
+    rec.start();
+  });
+})();

@@ -278,6 +278,7 @@ const T: Record<string, Record<Loc, string>> = {
       "We've reached the time limit for this call. The team can call you back if needed. Goodbye.",
     'te-IN': 'ఈ కాల్ సమయ పరిమితి ముగిసింది. అవసరమైతే టీమ్ మీకు తిరిగి కాల్ చేస్తారు. నమస్కారం.',
   },
+  welcomeBack: { 'en-IN': 'Welcome back{name}.', 'te-IN': 'మళ్లీ కాల్ చేసినందుకు ధన్యవాదాలు{name}.' },
   interrupted: { 'en-IN': 'Sorry, go ahead.', 'te-IN': 'క్షమించండి, చెప్పండి.' },
 };
 

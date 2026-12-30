@@ -36,9 +36,8 @@ const NAV: Array<{
         label: 'Campaigns',
         href: '/app/campaigns',
         icon: 'megaphone',
-        tag: 'P2',
       },
-      { key: 'contacts', label: 'Contacts', href: '/app/contacts', icon: 'users', tag: 'P2' },
+      { key: 'contacts', label: 'Contacts', href: '/app/contacts', icon: 'users' },
     ],
   },
   {
@@ -59,7 +58,7 @@ const NAV: Array<{
     items: [
       { key: 'billing', label: 'Billing', href: '/app/billing', icon: 'wallet' },
       { key: 'settings', label: 'Settings', href: '/app/settings', icon: 'settings' },
-      { key: 'developers', label: 'Developers', href: '/app/developers', icon: 'code', tag: 'P2' },
+      { key: 'developers', label: 'Developers', href: '/app/developers', icon: 'code' },
       { key: 'support', label: 'Support', href: '/app/support', icon: 'help' },
     ],
   },

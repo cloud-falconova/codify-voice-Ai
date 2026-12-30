@@ -40,4 +40,11 @@ Status legend: [x] done and verified by tests · [~] partial · [ ] not started 
 - [ ] P1 telephony provider (e.g. Exotel) after official-doc review, KYC, approved test number, launch approval
 - [ ] P1 ASR/TTS/LLM providers; real latency measurement
 - [ ] P1 real calendar booking, WhatsApp (approved templates + opt-in)
-- [ ] P2 campaigns, CSV import, API keys, MCP read tools, outbound webhook engine, payments/invoices
+- [x] P2 contacts & lists: CSV/paste/single import with preview, dedupe, normalization, consent and DNC flags (platform.test, E2E)
+- [x] P2 campaigns: server preview, cost bound, prerequisites, signed launch gate + consent attestation, windows/days/holidays, capacity, retries, pause/resume/cancel, instant-first priority (platform.test, E2E)
+- [x] P2 developer platform: scoped hashed expiring API keys, request log, unified signed webhook engine with backoff/DLQ/redelivery, MCP endpoint with preview/confirm (developer.test, platform.test, E2E)
+- [x] Audit-driven improvements: teach-from-text review, business brief drafting, caller memory (opt-in), bulk DNC, credentials vault, custom HTTP actions with SSRF guard, GST profile, statement CSV, spend by agent, leads pipeline/cards, conversation filters, performance funnel
+- [x] Browser speech in rehearsal (Web Speech API), barge-in interrupt
+- [x] Security suite (XSS, open redirect, injection, headers, rate limit, secret leakage, body limits)
+- [ ] Payments/invoices (needs payment gateway + GST review)
+- [ ] Production LLM/ASR/TTS and telephony adapters (need credentials and reachable official docs)

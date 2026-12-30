@@ -20,6 +20,7 @@ import { nowIso } from './context.ts';
 import { consumePreviewToken, issuePreviewToken } from './previews.ts';
 import { blockers, validateDraft, type Issue } from './publishValidation.ts';
 import { require } from './rbac.ts';
+import { emitEvent } from './events.ts';
 
 export type Lifecycle = 'draft' | 'validated' | 'published' | 'active' | 'paused' | 'archived';
 
@@ -354,6 +355,14 @@ export function publish(
       { type: 'agent', id },
       { metadata: { version: max + 1, versionId: vid } },
     );
+    emitEvent(
+      ctx,
+      actor.orgId,
+      'agent.published',
+      vid,
+      { agent_id: id, version: max + 1, version_id: vid, kind: 'publish' },
+      { agentId: id },
+    );
     return ctx.db.get<VersionRow>('SELECT * FROM agent_versions WHERE id = ?', vid)!;
   });
 }
@@ -502,6 +511,19 @@ export function rollback(
       'agent.rolled_back',
       { type: 'agent', id: agentId },
       { reason, metadata: { from: current.version_number, to: target.version_number } },
+    );
+    emitEvent(
+      ctx,
+      actor.orgId,
+      'agent.published',
+      `rollback:${tok.nonce}`,
+      {
+        agent_id: agentId,
+        version: target.version_number,
+        version_id: target.id,
+        kind: 'rollback',
+      },
+      { agentId },
     );
   });
 }

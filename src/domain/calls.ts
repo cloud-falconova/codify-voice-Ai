@@ -11,6 +11,8 @@ import { connectorStatus } from './connectors.ts';
 import type { Ctx } from './context.ts';
 import { nowIso } from './context.ts';
 import { greet, handleTurn, type ConvState, type RuntimeConfig } from './runtime/engine.ts';
+import { emitEvent } from './events.ts';
+import { callerContext } from './account.ts';
 
 export const SESSION_ORDER = [
   'initializing',
@@ -212,6 +214,7 @@ export async function runSimulatedMedia(
     contextType: 'call',
     contextId: sessionId,
     variables,
+    returningCaller: s.direction === 'inbound' ? callerContext(ctx, s.org_id, s.from_e164) : null,
   };
   const g = greet(cfg);
   let state = g.state;
@@ -396,6 +399,52 @@ export function finalizeSession(
       nowIso(ctx),
       sessionId,
     );
+    const fin = ctx.db.get<SessionRow>('SELECT * FROM call_sessions WHERE id = ?', sessionId)!;
+    const payload = {
+      call_id: sessionId,
+      direction: s.direction,
+      mode: s.mode,
+      agent_id: s.agent_id,
+      agent_version_id: s.agent_version_id,
+      connected,
+      duration_sec: duration,
+      end_reason: endReason,
+      disposition,
+      outcome: values,
+      billed_paise: fin.billed_paise,
+      lead_id: fin.lead_id,
+      simulated: s.mode === 'simulated',
+    };
+    const transcript = ctx.db.all<{ speaker: string; text: string; locale: string | null }>(
+      'SELECT speaker, text, locale FROM call_turns WHERE session_id = ? ORDER BY ordinal',
+      sessionId,
+    );
+    if (s.direction === 'inbound')
+      emitEvent(
+        ctx,
+        s.org_id,
+        connected ? 'call.inbound_answered' : 'call.inbound_missed',
+        sessionId,
+        payload,
+        { agentId: s.agent_id },
+      );
+    emitEvent(
+      ctx,
+      s.org_id,
+      connected ? 'call.completed' : 'call.not_connected',
+      sessionId,
+      payload,
+      { agentId: s.agent_id, transcript },
+    );
+    if (fin.lead_id && !s.lead_id)
+      emitEvent(
+        ctx,
+        s.org_id,
+        'lead.created',
+        fin.lead_id,
+        { lead_id: fin.lead_id, call_id: sessionId, status: disposition },
+        { agentId: s.agent_id },
+      );
     return { finalized: true };
   });
 }

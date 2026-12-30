@@ -1,6 +1,6 @@
 # Codify Voice
 
-Multilingual (Telugu + English) AI voice-agent SaaS for Indian businesses. This repository contains the **P0 simulation build**: you can sign up, build an appointment-reception agent, teach it approved facts, rehearse it, publish immutable versions, route a simulated number, run simulated inbound and instant-lead calls, and review conversations, outcomes, usage and cost.
+Multilingual (Telugu + English) AI voice-agent SaaS for Indian businesses. This repository contains the **simulation build** (P0 plus the P2 platform features): you can sign up, build an appointment-reception agent, teach it approved facts, rehearse it, publish immutable versions, route a simulated number, run simulated inbound and instant-lead calls, and review conversations, outcomes, usage and cost.
 
 > **Everything is simulated.** No real calls, phone numbers, speech, LLM, WhatsApp messages or money. Simulated items are labelled in the UI. This is not production-ready and makes no compliance claims. See [Not implemented / not verified](#not-implemented--not-verified).
 
@@ -41,7 +41,12 @@ Production-style: `WORKER_INLINE=0 npm start` plus `npm run worker` in a second 
 7. **Inbound**: add a simulated number, save the route, **Simulate call** (try _Replay every event_).
 8. **Open conversation**: transcript, actions, outcome, signed events (duplicates shown), usage and ledger charge, timeline.
 9. **Billing**: balance, reservation, one charge, rate card. **Performance**: denominators and "—" for no data.
-10. **Sign out**. `/app/*` now redirects to sign-in.
+10. **Teach**: in Knowledge, paste a paragraph about the business; review the suggested facts and rules and add them as drafts.
+11. **Contacts**: create a list, import a CSV with `consent_text`/`consent_captured_at` columns, review the preview (duplicates, invalid numbers, missing consent, DNC) and commit.
+12. **Campaigns**: create a draft, read the launch review (eligible/skipped counts, cost bound, prerequisites, first window), tick the consent attestation and launch. Pause, resume or cancel from the campaign page.
+13. **Developers**: create a read-only API key, add a webhook endpoint (signed, retried, dead-lettered), send a signed test, and connect an AI assistant to `/api/mcp`.
+14. **Voice rehearsal**: start a rehearsal on the _Simulated voice session_ channel in Chrome, press **Speak** and talk in Telugu or English; tick _Read agent replies aloud_. Speaking over a reply stops it and records an interruption.
+15. **Sign out**. `/app/*` now redirects to sign-in.
 
 Screenshots of each step: [`docs/screenshots/`](docs/screenshots).
 
@@ -80,21 +85,25 @@ See [`.env.example`](.env.example). All values there are fake placeholders.
 
 ## Integration / provider status
 
-| Capability       | Provider                                  | Status                                                                                               |
-| ---------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Telephony        | Simulator (`fake`)                        | Working, simulated only                                                                              |
-| Telephony        | Exotel (or other approved India provider) | **Not integrated.** Needs account, KYC, official webhook spec, approved test number, launch approval |
-| Calendar         | Fake calendar                             | Working, simulated; scenarios: normal, timeout, error, no slots                                      |
-| Messaging        | WhatsApp                                  | **Not integrated**; the agent never promises messages                                                |
-| Speech (ASR/TTS) | e.g. ElevenLabs                           | **Not integrated**; voice profiles are labels only, no audio                                         |
-| LLM              | Deterministic test model                  | Working; rule-based, not a real LLM                                                                  |
-| Payments         | —                                         | **Not integrated**; top-up disabled                                                                  |
-| Malware scanning | Dev-only EICAR check                      | Not production-grade; production refuses uploads                                                     |
+| Capability                     | Provider                                  | Status                                                                                                                        |
+| ------------------------------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Telephony                      | Simulator (`fake`)                        | Working, simulated only                                                                                                       |
+| Telephony                      | Exotel (or other approved India provider) | **Not integrated.** Needs account, KYC, official webhook/media-stream spec, approved test number, launch approval             |
+| Calendar                       | Fake calendar                             | Working, simulated; scenarios: normal, timeout, error, no slots                                                               |
+| Messaging                      | WhatsApp                                  | **Not integrated**; the agent never promises messages                                                                         |
+| Speech in production (ASR/TTS) | e.g. ElevenLabs                           | **Not integrated**; the official docs could not be reached from the build environment and no key was provided                 |
+| Speech in rehearsal            | Browser Web Speech API                    | Working where the browser supports it (Chrome: recognition via Google). Labelled as a rehearsal aid, not the production voice |
+| LLM                            | Deterministic test model                  | Working; rule-based, not a real LLM                                                                                           |
+| Outbound webhooks              | Your HTTPS endpoints                      | Working: HMAC-signed, retries with backoff, dead-letter, redelivery, SSRF-guarded egress                                      |
+| Developer API / MCP            | Built in                                  | Working: scoped, expiring, hashed API keys; request log; JSON-RPC MCP endpoint                                                |
+| Custom HTTP actions            | Your HTTPS endpoints                      | Define and test (dry run, then explicit real request). Not invoked by the test model during calls                             |
+| Payments                       | —                                         | **Not integrated**; top-up disabled                                                                                           |
+| Malware scanning               | Dev-only EICAR check                      | Not production-grade; production refuses uploads                                                                              |
 
 ## Test results (this commit)
 
-- Unit: 23/23 pass · Integration: 40/40 pass · E2E browser walkthrough: 1/1 pass (desktop + mobile, a11y heuristics on every visited route, zero console errors)
-- Coverage (unit + integration): 74.6% lines, 73.1% branches. UI page modules are covered mostly by E2E, which is not included in that figure.
+- Unit 23/23 · Integration 52/52 · Security 7/7 · Browser E2E 2/2 (desktop + mobile, a11y heuristics on every visited route, zero console errors)
+- Coverage (unit + integration + security): 75.7% lines, 74.7% branches. UI page modules are exercised mainly by the E2E runs, which are not counted.
 
 ## Not implemented / not verified
 
@@ -102,7 +111,8 @@ See [`.env.example`](.env.example). All values there are fake placeholders.
 - No live telephony, ASR, TTS, LLM, WhatsApp, CRM, calendar, payment or email provider. Password-reset and invite emails are not sent (invite links are shown once to the inviter).
 - No real latency measurement (ASR→TTS); latency shown is server processing of the test model.
 - Telugu replies are template-based and **need native-speaker review**; Hindi/Tamil/Kannada are accepted but not evaluated.
-- Campaigns, contact import, API keys/MCP, outbound developer webhooks, invoices: gated (P2).
+- Invoices and payments: gated. GST details are format-checked only, not verified with the GST network.
+- MCP uses JSON-RPC over plain HTTP POST (no streaming/SSE); OAuth for MCP clients is not implemented (API keys only).
 - Rate card is illustrative. GST, provider costs and margins are unverified.
 - Regulatory review (TRAI, DPDP, recording rules, provider terms) has **not** been done. Controls exist but are not a compliance claim.
 - In-memory rate limiter (single instance only). No visual-regression diffing (screenshots only). No Dockerfile.

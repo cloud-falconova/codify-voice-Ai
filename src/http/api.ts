@@ -19,6 +19,11 @@ import { AppError, badRequest, gated, notFound, unauthorized } from '../lib/erro
 import { newId } from '../lib/ids.ts';
 import { int, obj, oneOf, parse, str } from '../lib/validate.ts';
 import { actorOf, jsonRes, type Req, type Res, type Router } from './router.ts';
+import { handleMcp } from './mcp.ts';
+import * as apikeys from '../domain/apikeys.ts';
+import * as webhooks from '../domain/webhooks.ts';
+import * as campaigns from '../domain/campaigns.ts';
+import * as contacts from '../domain/contacts.ts';
 
 type ApiHandler = (ctx: Ctx, req: Req) => Promise<unknown> | unknown;
 
@@ -26,8 +31,8 @@ type ApiHandler = (ctx: Ctx, req: Req) => Promise<unknown> | unknown;
 const authed =
   (fn: ApiHandler, status = 200) =>
   async (ctx: Ctx, req: Req): Promise<Res> => {
-    if (!req.auth) throw unauthorized();
-    if (!req.auth.orgId)
+    if (!req.auth && !req.apiKey) throw unauthorized();
+    if (req.auth && !req.auth.orgId)
       throw new AppError(403, 'no_workspace', 'Finish onboarding to create a workspace first.');
     const out = await fn(ctx, req);
     if (out && typeof out === 'object' && 'status' in out && 'headers' in out && 'body' in out)
@@ -38,6 +43,7 @@ const authed =
 const q = (req: Req, k: string) => req.query.get(k) ?? undefined;
 
 export function registerApi(r: Router): void {
+  r.post('/api/mcp', (ctx, req) => handleMcp(ctx, req));
   r.post('/api/auth/logout', async (ctx, req) => {
     if (req.auth) logout(ctx, req.auth.sessionId);
     return jsonRes({ data: { signedOut: true } }, 200, {
@@ -207,7 +213,7 @@ export function registerApi(r: Router): void {
     '/api/connectors',
     authed((ctx, req) => {
       require(actorOf(req), 'org.read');
-      return connectors.listConnections(ctx, req.auth!.orgId!);
+      return connectors.listConnections(ctx, actorOf(req).orgId);
     }),
   );
   r.post(
@@ -250,7 +256,7 @@ export function registerApi(r: Router): void {
     '/api/inbound/status',
     authed((ctx, req) => {
       require(actorOf(req), 'calls.read');
-      return inbound.inboundStatus(ctx, req.auth!.orgId!);
+      return inbound.inboundStatus(ctx, actorOf(req).orgId);
     }),
   );
   r.post(
@@ -263,7 +269,7 @@ export function registerApi(r: Router): void {
     '/api/sources',
     authed((ctx, req) => {
       require(actorOf(req), 'calls.read');
-      return instant.listSources(ctx, req.auth!.orgId!).map(({ secret_ref: _s, ...s }) => s);
+      return instant.listSources(ctx, actorOf(req).orgId).map(({ secret_ref: _s, ...s }) => s);
     }),
   );
   r.post(
@@ -411,28 +417,28 @@ export function registerApi(r: Router): void {
     '/api/billing/balance',
     authed((ctx, req) => {
       require(actorOf(req), 'billing.read');
-      return billing.balance(ctx, req.auth!.orgId!);
+      return billing.balance(ctx, actorOf(req).orgId);
     }),
   );
   r.get(
     '/api/billing/ledger',
     authed((ctx, req) => {
       require(actorOf(req), 'billing.read');
-      return billing.ledger(ctx, req.auth!.orgId!, 100, q(req, 'before'));
+      return billing.ledger(ctx, actorOf(req).orgId, 100, q(req, 'before'));
     }),
   );
   r.get(
     '/api/billing/usage',
     authed((ctx, req) => {
       require(actorOf(req), 'billing.read');
-      return billing.usageSummary(ctx, req.auth!.orgId!);
+      return billing.usageSummary(ctx, actorOf(req).orgId);
     }),
   );
   r.get(
     '/api/billing/rates',
     authed((ctx, req) => {
       require(actorOf(req), 'billing.read');
-      return billing.rateFor(ctx, req.auth!.orgId!);
+      return billing.rateFor(ctx, actorOf(req).orgId);
     }),
   );
   r.post(
@@ -482,11 +488,112 @@ export function registerApi(r: Router): void {
     }),
   );
 
-  // ---- developer API keys / MCP are P2 and gated
+  // ---- developer platform (dashboard sessions only; see requiredScope)
   r.get(
     '/api/developers/keys',
-    authed(() => {
-      throw gated('API keys are a P2 feature and are not available yet.');
+    authed((ctx, req) => apikeys.listApiKeys(ctx, actorOf(req))),
+  );
+  r.post(
+    '/api/developers/keys',
+    authed((ctx, req) => apikeys.createApiKey(ctx, actorOf(req), req.body), 201),
+  );
+  r.post(
+    '/api/developers/keys/:id/revoke',
+    authed((ctx, req) => {
+      apikeys.revokeApiKey(ctx, actorOf(req), req.params.id);
+      return { revoked: true };
     }),
+  );
+  r.get(
+    '/api/developers/webhooks',
+    authed((ctx, req) =>
+      webhooks.listSubscriptions(ctx, actorOf(req)).map(({ secret_ref: _s, ...x }) => x),
+    ),
+  );
+  r.post(
+    '/api/developers/webhooks',
+    authed((ctx, req) => webhooks.createSubscription(ctx, actorOf(req), req.body), 201),
+  );
+  r.get(
+    '/api/developers/deliveries',
+    authed((ctx, req) => webhooks.listDeliveries(ctx, actorOf(req))),
+  );
+  r.post(
+    '/api/developers/deliveries/:id/redeliver',
+    authed((ctx, req) => {
+      webhooks.redeliver(ctx, actorOf(req), req.params.id);
+      return { queued: true };
+    }),
+  );
+  // ---- campaigns & contacts
+  r.get(
+    '/api/campaigns',
+    authed((ctx, req) =>
+      campaigns.listCampaigns(ctx, actorOf(req)).map(({ config_json: _c, ...x }) => x),
+    ),
+  );
+  r.get(
+    '/api/campaigns/:id',
+    authed((ctx, req) => {
+      const { config_json: _c, ...x } = campaigns.getCampaign(ctx, actorOf(req), req.params.id);
+      return x;
+    }),
+  );
+  r.post(
+    '/api/campaigns',
+    authed((ctx, req) => ({ id: campaigns.createCampaign(ctx, actorOf(req), req.body) }), 201),
+  );
+  r.post(
+    '/api/campaigns/:id/launch',
+    authed((ctx, req) => {
+      const actor = actorOf(req);
+      if (req.body.confirm !== true)
+        return { preview: campaigns.previewCampaign(ctx, actor, req.params.id) };
+      return campaigns.launchCampaign(ctx, actor, req.params.id, req.body);
+    }),
+  );
+  r.post(
+    '/api/campaigns/:id/pause',
+    authed((ctx, req) => {
+      campaigns.pauseCampaign(ctx, actorOf(req), req.params.id);
+      return { status: 'paused' };
+    }),
+  );
+  r.post(
+    '/api/campaigns/:id/resume',
+    authed((ctx, req) => {
+      campaigns.resumeCampaign(ctx, actorOf(req), req.params.id);
+      return { status: 'running' };
+    }),
+  );
+  r.post(
+    '/api/campaigns/:id/cancel',
+    authed((ctx, req) => {
+      campaigns.cancelCampaign(ctx, actorOf(req), req.params.id);
+      return { status: 'canceled' };
+    }),
+  );
+  r.get(
+    '/api/contact-lists',
+    authed((ctx, req) => contacts.listLists(ctx, actorOf(req))),
+  );
+  r.post(
+    '/api/contact-lists',
+    authed(
+      (ctx, req) => ({ id: contacts.createList(ctx, actorOf(req), String(req.body.name ?? '')) }),
+      201,
+    ),
+  );
+  r.post(
+    '/api/contact-lists/:id/imports',
+    authed(
+      (ctx, req) =>
+        contacts.previewImport(ctx, actorOf(req), { ...req.body, listId: req.params.id }),
+      201,
+    ),
+  );
+  r.post(
+    '/api/imports/:id/commit',
+    authed((ctx, req) => contacts.commitImport(ctx, actorOf(req), req.params.id)),
   );
 }

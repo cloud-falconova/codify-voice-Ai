@@ -11,6 +11,8 @@ import { nowIso } from './context.ts';
 import { checkOutboundEligibility, REJECTION_TEXT } from './instant.ts';
 import { completeJob, enqueueJob, failJob, leaseJobs } from './jobs.ts';
 import { indexDocument } from './knowledge.ts';
+import { campaignGate, completeFinishedCampaigns } from './campaigns.ts';
+import { deliverDueWebhooks } from './webhooks.ts';
 
 const LEASE_SEC = 120;
 /** Caller turns used by the outbound simulator (synthetic lead answering an enquiry call). */
@@ -24,6 +26,7 @@ const OUTBOUND_SCRIPT = [
 
 interface CallJobRow {
   id: string;
+  campaign_id?: string | null;
   org_id: string;
   lead_id: string;
   agent_id: string;
@@ -57,18 +60,43 @@ export async function workerTick(
   }
   let calls = 0;
   const due = ctx.db.all<CallJobRow>(
-    "SELECT * FROM call_jobs WHERE status = 'queued' AND run_at <= ? ORDER BY priority, run_at LIMIT 5",
+    "SELECT * FROM call_jobs WHERE status = 'queued' AND run_at <= ? ORDER BY priority, run_at LIMIT 10",
     nowIso(ctx),
   );
+  // Instant jobs (priority 5) are served before campaign jobs (priority 8) so bulk work cannot starve them.
   for (const job of due) {
     if (await dispatchCallJob(ctx, job, owner)) calls++;
   }
+  completeFinishedCampaigns(ctx);
+  await deliverDueWebhooks(ctx);
   return { jobs, calls, swept };
 }
 
 /** Lease → re-check eligibility → reserve → dial exactly once → simulate → finalize. */
 export async function dispatchCallJob(ctx: Ctx, job: CallJobRow, owner: string): Promise<boolean> {
   const now = nowIso(ctx);
+  if (job.campaign_id) {
+    const gate = campaignGate(ctx, job.campaign_id);
+    if (gate.action === 'skip') {
+      ctx.db.run(
+        "UPDATE call_jobs SET status = 'canceled', status_reason = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
+        gate.reason,
+        now,
+        job.id,
+      );
+      return false;
+    }
+    if (gate.action === 'defer') {
+      ctx.db.run(
+        "UPDATE call_jobs SET run_at = ?, status_reason = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
+        gate.until.toISOString(),
+        gate.reason,
+        now,
+        job.id,
+      );
+      return false;
+    }
+  }
   const leased = ctx.db.run(
     "UPDATE call_jobs SET status = 'leased', lease_owner = ?, lease_expires_at = ?, attempts = attempts + 1, updated_at = ? WHERE id = ? AND status = 'queued' AND run_at <= ?",
     owner,

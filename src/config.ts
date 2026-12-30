@@ -9,6 +9,9 @@ export interface AppConfig {
   workerInline: boolean;
   publicBaseUrl: string;
   env: 'development' | 'test' | 'production';
+  /** Webhook/HTTP-action egress: private targets allowed only in dev/test. */
+  allowPrivateEgress: boolean;
+  allowInsecureEgress: boolean;
 }
 
 function parseEnv(value: string | undefined): AppConfig['env'] {
@@ -39,6 +42,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     workerInline: process.env.WORKER_INLINE !== '0',
     publicBaseUrl: process.env.PUBLIC_BASE_URL ?? `http://127.0.0.1:${port}`,
     env,
+    allowPrivateEgress: env !== 'production' && process.env.ALLOW_PRIVATE_EGRESS === '1',
+    allowInsecureEgress: env !== 'production' && process.env.ALLOW_PRIVATE_EGRESS === '1',
     ...overrides,
   };
 }
