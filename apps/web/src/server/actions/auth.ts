@@ -41,12 +41,18 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
   redirect('/login?notice=signup');
 }
 
-export async function activateAccountAction(): Promise<FormState> {
+export async function activateAccountAction(_: FormState, form: FormData): Promise<FormState> {
   const jar = await cookies();
   const token = jar.get(ACTIVATE_COOKIE)?.value;
   if (!token) return { error: 'This activation link is invalid or has expired.' };
-  const r = await call('POST', '/v1/auth/signup/activate', { body: { token } });
-  if (!r.ok) return { error: r.error.message };
+  const r = await call('POST', '/v1/auth/signup/activate', {
+    ...(await requestContext()),
+    body: { token, password: text(form, 'password') },
+  });
+  if (!r.ok) {
+    const fields = fieldErrors(r.error.fields);
+    return { error: r.error.message, ...(fields ? { fields } : {}) };
+  }
   jar.delete(ACTIVATE_COOKIE);
   redirect('/login?notice=activated');
 }

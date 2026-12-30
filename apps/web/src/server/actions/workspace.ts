@@ -16,10 +16,17 @@ function failed(r: ApiResult<unknown>, form: FormData): FormState {
 }
 
 /** Either the authenticator code or a recovery code, whichever the person filled in. */
-function secondFactor(form: FormData): { code: string } | { recovery_code: string } {
+function secondFactor(form: FormData): { code: string } | { recovery_code: string } | null {
   const code = text(form, 'code').replace(/\s/g, '');
-  return code ? { code } : { recovery_code: text(form, 'recovery_code').trim() };
+  const recovery = text(form, 'recovery_code').trim();
+  if (code) return { code };
+  return recovery ? { recovery_code: recovery } : null;
 }
+
+const NEED_FACTOR: FormState = {
+  error: 'Enter the 6-digit code from your app, or one of your recovery codes.',
+  fields: { code: 'Enter the code from your app, or use a recovery code below.' },
+};
 
 function done(notice: string, extra: Partial<FormState> = {}): FormState {
   revalidatePath('/app', 'layout');
@@ -80,7 +87,11 @@ export async function createApiKeyAction(_: FormState, form: FormData): Promise<
     },
   });
   if (!r.ok) return failed(r, form);
-  if (!r.data.token) return done('This key was already created. Its secret was shown once.');
+  if (!r.data.token) {
+    return done(
+      'This key was created by an earlier attempt, so its secret cannot be shown again. Revoke it below and create a new key.',
+    );
+  }
   return done(`Key “${r.data.name}” created.`, { reveal: { token: r.data.token } });
 }
 
@@ -129,18 +140,22 @@ export async function activateMfaAction(_: FormState, form: FormData): Promise<F
 
 export async function disableMfaAction(_: FormState, form: FormData): Promise<FormState> {
   const s = await requireActionSession(form);
+  const factor = secondFactor(form);
+  if (!factor) return NEED_FACTOR;
   const r = await call('POST', '/v1/me/mfa/disable', {
     token: s.at,
-    body: { password: text(form, 'password'), ...secondFactor(form) },
+    body: { password: text(form, 'password'), ...factor },
   });
   return r.ok ? done('Two-step verification is off.') : failed(r, form);
 }
 
 export async function regenerateCodesAction(_: FormState, form: FormData): Promise<FormState> {
   const s = await requireActionSession(form);
+  const factor = secondFactor(form);
+  if (!factor) return NEED_FACTOR;
   const r = await call<Schemas['RecoveryCodesOut']>('POST', '/v1/me/mfa/recovery-codes', {
     token: s.at,
-    body: secondFactor(form),
+    body: factor,
   });
   if (!r.ok) return failed(r, form);
   return done('New recovery codes created. The old ones no longer work.', {

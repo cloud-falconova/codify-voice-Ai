@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import uuid
 from typing import Any, Protocol
@@ -69,6 +70,27 @@ class RateLimiter:
         if int(count) > limit:
             raise RateLimitedError(max(int(ttl), 1))
 
+    def check_id(self, bucket: str, ident: uuid.UUID, *, limit: int) -> None:
+        """Raise RateLimitedError if the counter is already at the limit, without counting."""
+        key = f"{self._ns}:{bucket}:id:{ident}"
+        try:
+            pipe = self._r.pipeline(transaction=False)
+            pipe.get(key)
+            pipe.ttl(key)
+            count, ttl = pipe.execute()
+        except Exception as exc:
+            raise RateLimitUnavailableError() from exc
+        if count is not None and int(count) >= limit:
+            raise RateLimitedError(max(int(ttl), 1))
+
+    def allow_id(self, bucket: str, ident: uuid.UUID, *, limit: int, window_seconds: int) -> bool:
+        """Count and report instead of raising (for best-effort work such as logging)."""
+        try:
+            self.hit_id(bucket, ident, limit=limit, window_seconds=window_seconds)
+        except (RateLimitedError, RateLimitUnavailableError):
+            return False
+        return True
+
     def reset(self, bucket: str, subject: str) -> None:
         try:
             pipe = self._r.pipeline(transaction=False)
@@ -76,6 +98,20 @@ class RateLimiter:
             pipe.execute()
         except Exception:  # noqa: BLE001 - best effort; the window expires anyway
             return
+
+
+def ip_subject(ip: str | None) -> str | None:
+    """Rate-limit subject for a client address: IPv6 clients are grouped by /64 (one subscriber
+    usually controls a whole /64), IPv4 by address."""
+    if not ip or not ip.strip():
+        return None
+    try:
+        addr = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return ip.strip()[:64]  # not an address (e.g. a test transport's peer name): use as given
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is None:
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr.ipv4_mapped or addr)
 
 
 def limiter_secret(signing_keys: str) -> bytes | None:

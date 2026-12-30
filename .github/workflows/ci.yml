@@ -163,6 +163,8 @@ jobs:
         run: uv run lint-imports
       - name: Bootstrap database roles
         run: deploy/postgres/bootstrap.sh
+      - name: Bootstrap is re-runnable (upgrades existing clusters)
+        run: deploy/postgres/bootstrap.sh
       - name: Migrations up, down, up
         run: |
           uv run alembic upgrade head

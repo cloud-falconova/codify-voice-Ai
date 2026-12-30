@@ -330,3 +330,15 @@ def test_tokens_reject_unknown_key_ids_and_malformed_claims() -> None:
         signer.verify_access(forged)
     with pytest.raises(InvalidTokenError):
         signer.verify_access("not.a.jwt")
+
+
+def test_rate_limit_subjects_group_ipv6_by_64() -> None:
+    from codify_core.security.ratelimit import ip_subject
+
+    assert ip_subject("2001:db8:1:2::10") == ip_subject("2001:db8:1:2:ffff::1") == "2001:db8:1:2::/64"
+    assert ip_subject("2001:db8:1:3::10") != ip_subject("2001:db8:1:2::10")
+    assert ip_subject("203.0.113.5") == "203.0.113.5"
+    assert ip_subject("::ffff:203.0.113.5") == "203.0.113.5"
+    assert ip_subject("testclient") == "testclient"
+    assert ip_subject(None) is None
+    assert ip_subject("  ") is None

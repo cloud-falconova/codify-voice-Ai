@@ -13,6 +13,16 @@ class InvalidCredentialsError(DomainError):
         super().__init__("Email or password is incorrect.")
 
 
+class InvalidPasswordError(DomainError):
+    """Re-authentication inside a signed-in session (not sign-in, so no enumeration concern)."""
+
+    status = 401
+    code = "invalid_password"
+
+    def __init__(self) -> None:
+        super().__init__("That password is incorrect.", fields={"password": "That password is incorrect."})
+
+
 class UnauthenticatedError(DomainError):
     status = 401
     code = "unauthenticated"

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { activateAccountAction } from '@/server/actions/auth';
 import { ACTIVATE_COOKIE } from '@/server/session';
 import { AuthShell } from '@/ui/AuthShell';
-import { ActionForm } from '@/ui/forms';
+import { ActionForm, Field } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Activate your account' };
@@ -24,7 +24,15 @@ export default async function ActivatePage() {
           action={activateAccountAction}
           submit="Activate account"
           label="Activate account"
-        />
+        >
+          <Field
+            name="password"
+            label="Password"
+            type="password"
+            autoComplete="current-password"
+            hint="The password you chose when you signed up."
+          />
+        </ActionForm>
       ) : (
         <p className="alert alert-danger" role="alert">
           This activation link is invalid or has expired. <Link href="/signup">Sign up again</Link>.

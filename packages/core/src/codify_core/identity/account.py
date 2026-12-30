@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from codify_core.db.engine import global_transaction, user_transaction
 from codify_core.errors import ConflictError, NotFoundError
 from codify_core.identity import audit
-from codify_core.identity.errors import InvalidCodeError, InvalidCredentialsError
+from codify_core.identity.errors import InvalidCodeError, InvalidPasswordError
 from codify_core.identity.service import Actor, Identity, totp_aad
 from codify_core.security import passwords, totp
 
@@ -133,8 +133,12 @@ def _second_factor(
 
 def _manage_limit(idn: Identity, actor: Actor) -> None:
     # Separate from the sign-in bucket, so failed sign-in attempts cannot lock the owner out of
-    # managing their own second factor (and vice versa).
+    # managing their own second factor (and vice versa). Management is rare, so every attempt
+    # counts towards the daily cap.
     idn.limiter.hit_id("mfa_manage", actor.user_id, limit=idn.settings.rl_mfa_per_user, window_seconds=300)
+    idn.limiter.hit_id(
+        "mfa_manage_day", actor.user_id, limit=idn.settings.rl_mfa_per_user_day, window_seconds=86400
+    )
 
 
 def begin_mfa(idn: Identity, actor: Actor, *, password: str) -> Enrollment:
@@ -145,7 +149,7 @@ def begin_mfa(idn: Identity, actor: Actor, *, password: str) -> Enrollment:
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
         if not passwords.verify_password(u.password_hash, password):
-            raise InvalidCredentialsError()
+            raise InvalidPasswordError()
         if u.mfa_totp_secret:
             raise ConflictError("Two-step verification is already on.")
         sealed = idn.vault.seal(secret.encode(), aad=totp_aad(actor.user_id))
@@ -194,7 +198,7 @@ def disable_mfa(
     with user_transaction(idn.factory, user_id=actor.user_id) as s:
         u = _user_row(s, actor.user_id)
         if not passwords.verify_password(u.password_hash, password):
-            raise InvalidCredentialsError()
+            raise InvalidPasswordError()
         if not u.mfa_totp_secret:
             raise ConflictError("Two-step verification is already off.")
         _second_factor(idn, s, actor.user_id, u, code, recovery_code)

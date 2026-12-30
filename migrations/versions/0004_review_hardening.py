@@ -8,8 +8,10 @@
    the session. Reuse after the window still revokes the session.
 3. Worker-only functions: email delivery and vault re-wrap run as ``codify_worker`` (created by
    deploy/postgres/bootstrap.sh); the API role can no longer read the email outbox.
-4. API-key resolution also reports revoked/expired keys (without granting access), so failed
-   requests are logged and counted.
+4. ``auth_lookup_api_key`` also reports revoked/expired keys (without granting access), so failed
+   requests are logged and counted. The old ``auth_resolve_api_key`` keeps returning active keys
+   only, so an older API process during a rolling deploy cannot accept an inactive key.
+5. ``auth_purge_signups`` (worker only) deletes expired or used pending signups after 7 days.
 
 Revision ID: 0004
 Revises: 0003
@@ -28,6 +30,12 @@ WORKER_FUNCTIONS = (
     "email_claim(integer)",
     "email_finish(uuid, boolean, text)",
     "vault_stale_totp(text, integer)",
+)
+NEW_FUNCTIONS = (
+    "auth_purge_signups()",
+    "auth_lookup_api_key(text)",
+    "auth_consume_signup(uuid)",
+    "auth_resolve_signup(text)",
 )
 
 
@@ -122,12 +130,11 @@ def upgrade() -> None:
         op.execute(f"REVOKE EXECUTE ON FUNCTION codify.{fn} FROM codify_app")
         op.execute(f"GRANT EXECUTE ON FUNCTION codify.{fn} TO codify_worker")
 
-    # ---- 4. API-key resolution reports inactive keys too (callers must check `active`)
-    op.execute("DROP FUNCTION codify.auth_resolve_api_key(text)")
+    # ---- 4. API-key lookup that also reports inactive keys (callers must check `active`)
     _definer(
-        "auth_resolve_api_key(text)",
+        "auth_lookup_api_key(text)",
         """
-        CREATE FUNCTION codify.auth_resolve_api_key(p_hash text)
+        CREATE FUNCTION codify.auth_lookup_api_key(p_hash text)
         RETURNS TABLE (key_id uuid, org_id uuid, created_by uuid, active boolean)
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = codify, pg_temp AS $$
           SELECT k.id, k.org_id, k.created_by, (k.revoked_at IS NULL AND k.expires_at > now())
@@ -136,20 +143,28 @@ def upgrade() -> None:
         """,
     )
 
-
-def downgrade() -> None:
-    op.execute("DROP FUNCTION codify.auth_resolve_api_key(text)")
+    # ---- 5. retention for pending signups (worker only)
+    op.execute("GRANT DELETE ON codify.pending_signups TO codify_definer")
     _definer(
-        "auth_resolve_api_key(text)",
+        "auth_purge_signups()",
         """
-        CREATE FUNCTION codify.auth_resolve_api_key(p_hash text)
-        RETURNS TABLE (key_id uuid, org_id uuid, created_by uuid)
-        LANGUAGE sql STABLE SECURITY DEFINER SET search_path = codify, pg_temp AS $$
-          SELECT k.id, k.org_id, k.created_by FROM codify.api_keys k
-          WHERE k.key_hash = p_hash AND k.revoked_at IS NULL AND k.expires_at > now()
+        CREATE FUNCTION codify.auth_purge_signups()
+        RETURNS integer
+        LANGUAGE sql SECURITY DEFINER SET search_path = codify, pg_temp AS $$
+          WITH gone AS (
+            DELETE FROM codify.pending_signups
+            WHERE coalesce(consumed_at, expires_at) < now() - interval '7 days'
+            RETURNING 1)
+          SELECT count(*)::integer FROM gone
         $$
         """,
+        grant_to="codify_worker",
     )
+
+
+def downgrade() -> None:
+    for fn in NEW_FUNCTIONS:
+        op.execute(f"DROP FUNCTION IF EXISTS codify.{fn}")
     for fn in WORKER_FUNCTIONS:
         op.execute(f"REVOKE EXECUTE ON FUNCTION codify.{fn} FROM codify_worker")
         op.execute(f"GRANT EXECUTE ON FUNCTION codify.{fn} TO codify_app")
@@ -160,6 +175,4 @@ def downgrade() -> None:
         "ALTER TABLE codify.email_outbox ADD CONSTRAINT email_outbox_template_check CHECK "
         "(template IN ('password_reset','signup_existing','invitation'))"
     )
-    op.execute("DROP FUNCTION IF EXISTS codify.auth_consume_signup(uuid)")
-    op.execute("DROP FUNCTION IF EXISTS codify.auth_resolve_signup(text)")
     op.execute("DROP TABLE IF EXISTS codify.pending_signups")

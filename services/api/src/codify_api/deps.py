@@ -70,9 +70,16 @@ def principal(request: Request, idn: IdentityDep) -> Principal:
         try:
             p = idn.authenticate_api_key(token)
         except InactiveApiKeyError as exc:
-            # Still log the refused request against the key's workspace (error-rate accuracy).
-            if isinstance(exc.principal, Principal):
-                request.state.principal = exc.principal
+            # Still log the refused request against the key's workspace (error-rate accuracy),
+            # but at most 60 refused requests per key per minute, so a leaked dead key cannot
+            # flood the workspace's request log.
+            p = exc.principal
+            if (
+                isinstance(p, Principal)
+                and p.api_key_id
+                and idn.limiter.allow_id("dead_key_log", p.api_key_id, limit=60, window_seconds=60)
+            ):
+                request.state.principal = p
             raise
     else:
         a = idn.authenticate_access(token)

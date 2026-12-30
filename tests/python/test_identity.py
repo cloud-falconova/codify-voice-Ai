@@ -126,7 +126,7 @@ def activation_token(email: str) -> str:
 def signup(c: TestClient, email: str, *, workspace: str = "Acme Workspace") -> None:
     """Sign up and open the activation link, as a real user does."""
     request_signup(c, email, workspace=workspace)
-    r = c.post("/v1/auth/signup/activate", json={"token": activation_token(email)})
+    r = c.post("/v1/auth/signup/activate", json={"token": activation_token(email), "password": PW})
     assert r.status_code == 200, r.text
 
 
@@ -200,7 +200,12 @@ def test_signup_and_login_do_not_enumerate_accounts(
     # Nothing exists until the link is opened: signing in looks exactly like an unknown account.
     pending = client.post("/v1/auth/login", json={"email": email, "password": PW})
     assert pending.status_code == 401 and pending.json()["error"]["code"] == "invalid_credentials"
-    assert client.post("/v1/auth/signup/activate", json={"token": activation_token(email)}).status_code == 200
+    assert (
+        client.post(
+            "/v1/auth/signup/activate", json={"token": activation_token(email), "password": PW}
+        ).status_code
+        == 200
+    )
     login(client, email)
     second = client.post("/v1/auth/signup", json={**body, "password": "another long passphrase"})
     assert first.status_code == second.status_code == 202
@@ -230,9 +235,16 @@ def test_activation_links_are_single_use_and_the_first_wins(client: TestClient, 
     request_signup(client, email, workspace="Second", password="a different long passphrase")
     second = activation_token(email)
     assert first != second
-    assert client.post("/v1/auth/signup/activate", json={"token": second}).status_code == 200
-    reuse = client.post("/v1/auth/signup/activate", json={"token": second})
-    other = client.post("/v1/auth/signup/activate", json={"token": first})
+    other_pw = "a different long passphrase"
+    # Holding the link is not enough: the activator must know the password chosen at signup.
+    wrong = client.post("/v1/auth/signup/activate", json={"token": second, "password": PW})
+    assert wrong.status_code == 400 and "password" in wrong.json()["error"]["fields"]
+    assert (
+        client.post("/v1/auth/signup/activate", json={"token": second, "password": other_pw}).status_code
+        == 200
+    )
+    reuse = client.post("/v1/auth/signup/activate", json={"token": second, "password": other_pw})
+    other = client.post("/v1/auth/signup/activate", json={"token": first, "password": PW})
     assert reuse.status_code == other.status_code == 400
     assert other.json()["error"]["code"] == "invalid_token"
     t = login(client, email, "a different long passphrase")
@@ -254,7 +266,7 @@ def test_activation_links_are_single_use_and_the_first_wins(client: TestClient, 
             ),
             {"e": late},
         )
-    assert client.post("/v1/auth/signup/activate", json={"token": token}).status_code == 400
+    assert client.post("/v1/auth/signup/activate", json={"token": token, "password": PW}).status_code == 400
 
 
 def test_login_rate_limit_and_redis_outage_fail_closed(
@@ -1045,3 +1057,91 @@ def test_worker_only_functions_are_not_callable_by_the_api_role(app_engine: Engi
             conn.rollback()
     finally:
         worker.dispose()
+
+
+def test_bff_requests_without_an_address_share_a_bounded_bucket(
+    app_engine: Engine, factory: sessionmaker[Session], rclient: redis.Redis
+) -> None:
+    idn = make_identity(
+        factory,
+        rclient,
+        bff_shared_secret=SecretStr("bff-test-secret"),
+        rl_login_per_ip=2,
+        rl_unknown_ip_multiplier=2,
+    )
+    c = make_client(app_engine, idn)
+    bff = {"x-codify-bff": "bff-test-secret"}
+    statuses = [
+        c.post(
+            "/v1/auth/login", headers=bff, json={"email": addr(), "password": "wrong password here"}
+        ).status_code
+        for _ in range(5)
+    ]
+    assert statuses == [401, 401, 401, 401, 429]
+    # A trusted address gets its own bucket, and IPv6 neighbours in one /64 share one.
+    v6 = {**bff, "x-codify-client-ip": "2001:db8:1:2::10"}
+    v6b = {**bff, "x-codify-client-ip": "2001:db8:1:2::99"}
+    assert (
+        c.post("/v1/auth/login", headers=v6, json={"email": addr(), "password": "x" * 12}).status_code == 401
+    )
+    assert (
+        c.post("/v1/auth/login", headers=v6b, json={"email": addr(), "password": "x" * 12}).status_code == 401
+    )
+    assert (
+        c.post("/v1/auth/login", headers=v6, json={"email": addr(), "password": "x" * 12}).status_code == 429
+    )
+    # A forged BFF header is ignored: the caller is limited by its own socket address instead.
+    forged = {"x-codify-bff": "wrong", "x-codify-client-ip": "198.51.100.7"}
+    assert (
+        c.post("/v1/auth/login", headers=forged, json={"email": addr(), "password": "x" * 12}).status_code
+        == 401
+    )
+
+
+def test_one_address_cannot_lock_the_owner_out_of_sign_in(
+    app_engine: Engine, factory: sessionmaker[Session], rclient: redis.Redis
+) -> None:
+    idn = make_identity(
+        factory, rclient, bff_shared_secret=SecretStr("bff-test-secret"), rl_login_per_account=3
+    )
+    c = make_client(app_engine, idn)
+    email, _ = new_user(c)
+    attacker = {"x-codify-bff": "bff-test-secret", "x-codify-client-ip": "203.0.113.50"}
+    owner = {"x-codify-bff": "bff-test-secret", "x-codify-client-ip": "198.51.100.20"}
+    attempts = [
+        c.post(
+            "/v1/auth/login", headers=attacker, json={"email": email, "password": "wrong password here"}
+        ).status_code
+        for _ in range(4)
+    ]
+    assert attempts[-1] == 429
+    ok = c.post("/v1/auth/login", headers=owner, json={"email": email, "password": PW})
+    assert ok.status_code == 200 and ok.json()["status"] == "ok"
+
+
+def test_signup_purge_is_worker_only_and_removes_old_rows(super_engine: Engine, client: TestClient) -> None:
+    worker_url = os.environ.get("CODIFY_TEST_WORKER_URL", "")
+    if not worker_url:
+        pytest.skip("CODIFY_TEST_WORKER_URL not set")
+    from codify_core.db.engine import make_engine
+
+    old = addr()
+    request_signup(client, old)
+    with super_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE codify.pending_signups SET expires_at = now() - interval '8 days' WHERE email_norm = :e"
+            ),
+            {"e": old},
+        )
+    worker = make_engine(worker_url, pool_size=1)
+    try:
+        with worker.begin() as conn:
+            assert conn.execute(text("SELECT auth_purge_signups()")).scalar_one() >= 1
+    finally:
+        worker.dispose()
+    with super_engine.connect() as conn:
+        left = conn.execute(
+            text("SELECT count(*) FROM codify.pending_signups WHERE email_norm = :e"), {"e": old}
+        ).scalar_one()
+    assert left == 0

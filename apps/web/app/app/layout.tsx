@@ -1,10 +1,10 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { logoutAction, switchWorkspaceAction } from '@/server/actions/auth';
 import type { Schemas } from '@/server/api';
 import { authed, csrfFor, requireSession, type Me } from '@/server/auth';
 import { Footer } from '@/ui/Footer';
 import { Icon } from '@/ui/Icon';
+import { RetryButton } from '@/ui/RetryButton';
 import { Shell } from '@/ui/Shell';
 
 export const dynamic = 'force-dynamic';
@@ -31,9 +31,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <h1>Your workspace didn&apos;t load</h1>
         <p className="muted">{profile.error.message} Your data is unchanged.</p>
         <div className="row">
-          <Link className="btn" href="/app">
-            Try again
-          </Link>
+          <RetryButton />
           <form action={logoutAction}>
             <input type="hidden" name="csrf" value={csrf} />
             <button type="submit" className="btn btn-secondary">

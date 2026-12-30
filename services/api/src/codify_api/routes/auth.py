@@ -54,7 +54,7 @@ async def signup(body: SignupIn, idn: IdentityDep, ip: ClientIp) -> Accepted:
 
 @router.post("/signup/activate", response_model=Done)
 async def activate(body: ActivateIn, idn: IdentityDep) -> Done:
-    await run_in_threadpool(idn.activate_signup, body.token)
+    await run_in_threadpool(idn.activate_signup, body.token, body.password)
     return Done()
 
 

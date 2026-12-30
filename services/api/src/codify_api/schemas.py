@@ -104,6 +104,7 @@ class PasswordIn(Strict):
 
 class ActivateIn(Strict):
     token: str = Field(min_length=20, max_length=200)
+    password: str = Password
 
 
 class EnrollmentOut(BaseModel):

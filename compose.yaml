@@ -127,6 +127,8 @@ services:
       CODIFY_BFF_SHARED_SECRET: ${CODIFY_BFF_SHARED_SECRET:?set in .env}
       # Local http only. Production serves https, where cookies are Secure with the __Host- prefix.
       CODIFY_WEB_COOKIE_SECURE: ${CODIFY_WEB_COOKIE_SECURE:-false}
+      # Local stack: no proxy in front of the web app (see .env.example).
+      CODIFY_TRUSTED_PROXY_HOPS: ${CODIFY_TRUSTED_PROXY_HOPS:-0}
     depends_on:
       api: { condition: service_healthy }
     healthcheck:

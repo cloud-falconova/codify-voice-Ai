@@ -54,6 +54,7 @@ app.conf.update(
         "outbox-republish": {"task": "codify.outbox.republish", "schedule": 30.0},
         "email-deliver": {"task": "codify.email.deliver", "schedule": 2.0},
         "vault-rewrap": {"task": "codify.vault.rewrap", "schedule": 3600.0},
+        "signups-purge": {"task": "codify.signups.purge", "schedule": 6 * 3600.0},
     },
 )
 
@@ -87,7 +88,13 @@ WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
 # functions (claim/release ids) or iterate per user/tenant with context set from database ids.
 # Every other task must take an ``org_id`` and run inside tenant_transaction.
 GLOBAL_TASKS = frozenset(
-    {"codify.outbox.relay", "codify.outbox.republish", "codify.email.deliver", "codify.vault.rewrap"}
+    {
+        "codify.outbox.relay",
+        "codify.outbox.republish",
+        "codify.email.deliver",
+        "codify.vault.rewrap",
+        "codify.signups.purge",
+    }
 )
 
 
@@ -173,3 +180,11 @@ def deliver_email() -> int:
 @app.task(name="codify.vault.rewrap")
 def vault_rewrap() -> int:
     return account.rewrap_stale_secrets(identity())
+
+
+@app.task(name="codify.signups.purge")
+def purge_signups() -> int:
+    """Retention: pending signups (name, email, password hash) are deleted 7 days after they expire
+    or are used."""
+    with global_transaction(session_factory()) as session:
+        return int(session.execute(text("SELECT auth_purge_signups()")).scalar_one())

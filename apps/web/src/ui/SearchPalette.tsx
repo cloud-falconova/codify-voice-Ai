@@ -108,7 +108,9 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
   // Keyboard selection activates the real link, so navigation behaves exactly like a click
   // (including the dashboard's unsaved-changes guard).
   const go = (index: number) => {
-    document.getElementById(`${listId}-${index}`)?.click();
+    const link = document.getElementById(`${listId}-${index}`);
+    onClose(); // close first: a guard that stops the click must not leave the palette open
+    link?.click();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {

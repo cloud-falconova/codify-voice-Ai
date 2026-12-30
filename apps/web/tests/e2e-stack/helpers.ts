@@ -80,6 +80,7 @@ export async function signUp(page: Page, email: string, password: string, worksp
   const link = new URL(await linkFromEmail(email, /Activate your/));
   await page.goto(link.pathname + link.search);
   await expect(page).toHaveURL(/\/activate$/);
+  await page.getByLabel('Password').fill(password);
   await page.getByRole('button', { name: 'Activate account' }).click();
   await expect(page).toHaveURL(/\/login\?notice=activated$/);
 }

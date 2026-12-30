@@ -48,11 +48,15 @@ class Settings(BaseSettings):
     rl_signup_per_ip: int = 20
     rl_reset_per_account: int = 3
     rl_mfa_per_user: int = 5
-    # Cumulative cap on wrong second-factor attempts per account per day (sign-in).
+    # Cumulative cap on WRONG second-factor codes per account per day (sign-in), and on all
+    # second-factor management attempts per day.
     rl_mfa_per_user_day: int = 20
-    # Number of trusted reverse proxies in front of the web BFF. 0 means X-Forwarded-For is not
-    # trusted and per-IP limits are not applied to BFF traffic (per-account limits still are).
-    trusted_proxy_hops: int = Field(default=0, ge=0, le=5)
+    rl_signup_per_account: int = 5
+    # Requests from the web BFF that carry no client address (no trusted proxy configured) share
+    # one bucket per action, with this multiple of the per-IP limit. It bounds CPU (Argon2id) and
+    # email cost; production should configure trusted proxies so real per-IP limits apply.
+    rl_unknown_ip_multiplier: int = Field(default=10, ge=1, le=100)
+    rl_login_per_account_any_ip: int = 50
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     version: str = "0.2.0"
 

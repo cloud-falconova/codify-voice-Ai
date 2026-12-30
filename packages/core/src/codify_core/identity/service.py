@@ -33,7 +33,7 @@ from codify_core.identity.errors import (
 from codify_core.identity.rbac import Principal, Role, Scope, key_role
 from codify_core.security import passwords, totp
 from codify_core.security.keys import parse_keyring
-from codify_core.security.ratelimit import RateLimiter
+from codify_core.security.ratelimit import RateLimiter, ip_subject
 from codify_core.security.tokens import InvalidTokenError, TokenSigner, digest, new_secret
 from codify_core.security.vault import Vault
 
@@ -106,6 +106,19 @@ class Identity:
         )
         self.vault = vault or Vault.from_settings(settings)
 
+    # ------------------------------------------------------------------ rate-limit helpers
+
+    def _ip_limit(self, bucket: str, client_ip: str | None, *, limit: int, window_seconds: int) -> str:
+        """Count one attempt for the client address and return the subject used. Requests that carry
+        no address (BFF without a trusted proxy) share one bucket with a higher limit, which still
+        bounds Argon2id CPU and outgoing email."""
+        subject = ip_subject(client_ip)
+        if subject is None:
+            limit *= self.settings.rl_unknown_ip_multiplier
+            subject = "unknown-address"
+        self.limiter.hit(bucket, subject, limit=limit, window_seconds=window_seconds)
+        return subject
+
     # ------------------------------------------------------------------ signup / login
 
     def signup(
@@ -113,17 +126,15 @@ class Identity:
     ) -> None:
         """Start a signup. Nothing is created until the mailbox owner opens the activation link, so an
         address cannot be claimed by someone else and the response never reveals whether it exists."""
-        if client_ip:
-            self.limiter.hit(
-                "signup_ip", client_ip, limit=self.settings.rl_signup_per_ip, window_seconds=3600
-            )
+        self._ip_limit("signup_ip", client_ip, limit=self.settings.rl_signup_per_ip, window_seconds=3600)
         email_norm = normalise_email(email_addr)
-        self.limiter.hit(
-            "signup_acct", email_norm, limit=self.settings.rl_reset_per_account, window_seconds=3600
-        )
         problem = passwords.policy_error(password, email=email_norm)
         if problem:
             raise FieldError("password", problem)
+        # Counted after validation, so fixing a weak password never locks the person out.
+        self.limiter.hit(
+            "signup_acct", email_norm, limit=self.settings.rl_signup_per_account, window_seconds=3600
+        )
         password_hash = passwords.hash_password(password)  # always paid, so both paths cost the same
         token = new_secret("cva")
         with global_transaction(self.factory) as s:
@@ -161,9 +172,11 @@ class Identity:
             )
             audit.auth_event(s, "signup.requested", subject=email_norm)
 
-    def activate_signup(self, token: str) -> None:
-        """Create the account from a pending signup. Single use; the first activation for an address
-        cancels every other pending signup for it."""
+    def activate_signup(self, token: str, password: str) -> None:
+        """Create the account from a pending signup. The person opening the link must also know the
+        password chosen at signup, so a stranger's pending signup cannot be activated by the mailbox
+        owner (who would then hold an account whose password someone else knows). Single use; the
+        first activation for an address cancels every other pending signup for it."""
         with global_transaction(self.factory) as s:
             row = s.execute(
                 text(
@@ -174,6 +187,9 @@ class Identity:
             ).first()
         if row is None:
             raise InvalidLinkError()
+        self.limiter.hit("activate", digest(token), limit=self.settings.rl_mfa_per_user, window_seconds=900)
+        if not passwords.verify_password(row.password_hash, password):
+            raise FieldError("password", "That isn't the password chosen when this account was started.")
         user_id, org_id = uuid.uuid4(), uuid.uuid4()
         try:
             with tenant_transaction(self.factory, org_id=org_id, user_id=user_id, role="owner") as s:
@@ -209,15 +225,19 @@ class Identity:
     def login(
         self, *, email_addr: str, password: str, client_ip: str | None, user_agent: str = ""
     ) -> LoginResult:
-        if client_ip:
-            self.limiter.hit("login_ip", client_ip, limit=self.settings.rl_login_per_ip, window_seconds=900)
+        ip = self._ip_limit("login_ip", client_ip, limit=self.settings.rl_login_per_ip, window_seconds=900)
         try:
             email_norm = normalise_email(email_addr)
         except FieldError:
             passwords.verify_password(None, password)
             raise InvalidCredentialsError() from None
+        # Per account AND address: guessing from one place is slowed quickly, while a stranger
+        # elsewhere cannot lock the owner out; a higher account-wide cap bounds distributed guessing.
         self.limiter.hit(
-            "login_acct", email_norm, limit=self.settings.rl_login_per_account, window_seconds=900
+            "login_acct", f"{email_norm}|{ip}", limit=self.settings.rl_login_per_account, window_seconds=900
+        )
+        self.limiter.hit(
+            "login_acct_any", email_norm, limit=self.settings.rl_login_per_account_any_ip, window_seconds=900
         )
         with global_transaction(self.factory) as s:
             row = s.execute(
@@ -236,7 +256,7 @@ class Identity:
                     text("UPDATE users SET password_hash = :h WHERE id = :u"),
                     {"h": passwords.hash_password(password), "u": user_id},
                 )
-        self.limiter.reset("login_acct", email_norm)
+        self.limiter.reset("login_acct", f"{email_norm}|{ip}")
         if row.mfa_enabled:
             return LoginResult("mfa_required", mfa_token=self.signer.mfa_challenge(user_id=user_id))
         return LoginResult("ok", tokens=self._new_session(user_id, "password", user_agent))
@@ -254,9 +274,8 @@ class Identity:
         except InvalidTokenError:
             raise UnauthenticatedError("Your sign-in expired. Please sign in again.") from None
         self.limiter.hit_id("mfa_signin", user_id, limit=self.settings.rl_mfa_per_user, window_seconds=300)
-        self.limiter.hit_id(
-            "mfa_signin_day", user_id, limit=self.settings.rl_mfa_per_user_day, window_seconds=86400
-        )
+        # Daily cap on WRONG codes only (successful sign-ins never count against it).
+        self.limiter.check_id("mfa_fail_day", user_id, limit=self.settings.rl_mfa_per_user_day)
         accepted = False
         with user_transaction(self.factory, user_id=user_id) as s:
             row = s.execute(
@@ -281,6 +300,9 @@ class Identity:
             else:
                 audit.auth_event(s, "mfa.failed", user_id=user_id)
         if not accepted:
+            self.limiter.hit_id(
+                "mfa_fail_day", user_id, limit=self.settings.rl_mfa_per_user_day, window_seconds=86400
+            )
             raise InvalidCodeError()
         return self._new_session(user_id, "mfa", user_agent)
 
@@ -453,6 +475,14 @@ class Identity:
                 self._insert_refresh(
                     s, row.session_id, row.user_id, new_refresh, min(sess.expires_at, now + self._refresh_ttl)
                 )
+                # Successors are only needed inside the grace window.
+                s.execute(
+                    text(
+                        "UPDATE refresh_tokens SET successor_sealed = NULL WHERE session_id = :sid"
+                        " AND successor_sealed IS NOT NULL AND used_at < now() - make_interval(secs => :g)"
+                    ),
+                    {"sid": row.session_id, "g": self.settings.refresh_reuse_grace_seconds},
+                )
         if reuse:
             raise UnauthenticatedError()
         return self._tokens(row.user_id, row.session_id, org, new_refresh)
@@ -481,6 +511,14 @@ class Identity:
             ),
             {**params, "reason": reason},
         )
+        s.execute(
+            text(
+                "UPDATE refresh_tokens SET successor_sealed = NULL WHERE successor_sealed IS NOT NULL"  # noqa: S608
+                " AND session_id IN (SELECT id FROM auth_sessions WHERE revoked_at IS NOT NULL"
+                f" AND {where})"
+            ),
+            params,
+        )
         return int(getattr(result, "rowcount", 0))
 
     def logout(self, actor: Actor) -> None:
@@ -497,8 +535,7 @@ class Identity:
     # ------------------------------------------------------------------ password reset
 
     def request_password_reset(self, *, email_addr: str, client_ip: str | None) -> None:
-        if client_ip:
-            self.limiter.hit("reset_ip", client_ip, limit=self.settings.rl_login_per_ip, window_seconds=3600)
+        self._ip_limit("reset_ip", client_ip, limit=self.settings.rl_login_per_ip, window_seconds=3600)
         try:
             email_norm = normalise_email(email_addr)
         except FieldError:
@@ -591,7 +628,7 @@ class Identity:
     def authenticate_api_key(self, token: str) -> Principal:
         with global_transaction(self.factory) as s:
             row = s.execute(
-                text("SELECT key_id, org_id, created_by, active FROM auth_resolve_api_key(:h)"),
+                text("SELECT key_id, org_id, created_by, active FROM auth_lookup_api_key(:h)"),
                 {"h": digest(token)},
             ).first()
         if row is None:
