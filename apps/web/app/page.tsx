@@ -1,4 +1,5 @@
 import { headers } from 'next/headers';
+import Link from 'next/link';
 import { apiReadiness } from '@/lib/status';
 
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,14 @@ export default async function Home() {
       <p className="lead">
         This is the new Codify Voice platform under construction. The current product keeps running
         until each part is rebuilt here and passes the same tests. Every call is simulated.
+      </p>
+      <p className="row">
+        <Link className="btn" href="/login">
+          Sign in
+        </Link>
+        <Link className="btn btn-secondary" href="/signup">
+          Create an account
+        </Link>
       </p>
       <div className="grid">
         <section className="card" aria-labelledby="status-h">
@@ -68,7 +77,7 @@ export default async function Home() {
           <h2 id="phases-h">Migration phases</h2>
           <ol className="phases">
             {PHASES.map((p, i) => (
-              <li key={p} {...(i === 0 ? { 'aria-current': 'step' as const } : {})}>
+              <li key={p} {...(i === 1 ? { 'aria-current': 'step' as const } : {})}>
                 {p}
               </li>
             ))}

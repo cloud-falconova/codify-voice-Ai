@@ -230,6 +230,9 @@ jobs:
           for v in POSTGRES_SUPERUSER_PASSWORD CODIFY_OWNER_PASSWORD CODIFY_APP_PASSWORD CODIFY_OPS_PASSWORD; do
             echo "$v=$(openssl rand -hex 16)" >> .env; done
           echo "CODIFY_ENV=test" >> .env
+          k() { openssl rand -base64 32 | tr '+/' '-_' | tr -d '='; }
+          { echo "CODIFY_AUTH_SIGNING_KEYS=ci=$(k)"; echo "CODIFY_VAULT_KEYS=ci=$(k)"
+            echo "CODIFY_BFF_SHARED_SECRET=$(k)"; echo "CODIFY_WEB_SESSION_KEY=$(k)"; } >> .env
       - name: Build and start every service (wait for health)
         run: docker compose up -d --build --wait --wait-timeout 300
       - name: Service status
@@ -257,6 +260,16 @@ jobs:
             sleep 1
           done
           echo "event not completed (status=$s)"; docker compose logs worker beat | tail -80; exit 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Browser journey against the full stack (signup, MFA, invite, API key, reset)
+        working-directory: apps/web
+        run: |
+          npm install -g "$(node -p "require('./package.json').packageManager")"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:stack
       - name: Backup and restore drill
         run: .github/scripts/backup-restore-drill.sh
       - name: Install Trivy (checksum verified)
