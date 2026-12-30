@@ -686,6 +686,16 @@ def test_vault_rotation_rewraps_without_downtime_then_rejects_the_retired_key(
 
     rotating = make_identity(factory, rclient, vault("k2", "k1"))
     c2 = make_client(app_engine, rotating)
+    # Re-wrapping is a worker job: it runs as codify_worker (the API role may not list stale secrets).
+    worker_url = os.environ.get("CODIFY_TEST_WORKER_URL", "")
+    if not worker_url:
+        pytest.skip("CODIFY_TEST_WORKER_URL not set")
+    from codify_core.db.engine import make_engine
+
+    worker_engine = make_engine(worker_url, pool_size=1)
+    worker_idn = make_identity(
+        sessionmaker(worker_engine, expire_on_commit=False), rclient, vault("k2", "k1")
+    )
 
     def mfa_login(c: TestClient, offset: int) -> int:
         ch = c.post("/v1/auth/login", json={"email": email, "password": PW}).json()["mfa_token"]
@@ -693,8 +703,11 @@ def test_vault_rotation_rewraps_without_downtime_then_rejects_the_retired_key(
         return int(c.post("/v1/auth/mfa/verify", json={"mfa_token": ch, "code": code}).status_code)
 
     assert mfa_login(c2, 1) == 200  # old blobs still open while the new key is active
-    while account.rewrap_stale_secrets(rotating):
-        pass
+    try:
+        while account.rewrap_stale_secrets(worker_idn):
+            pass
+    finally:
+        worker_engine.dispose()
     new_blob = stored_blob()
     assert Vault.kid_of(new_blob) == "k2"
     assert new_blob.split(".")[3] == old_blob.split(".")[3]  # value not re-encrypted, only re-wrapped

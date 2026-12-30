@@ -175,6 +175,8 @@ jobs:
           uv export --locked --all-packages --no-dev --no-emit-workspace --format requirements-txt > /tmp/requirements.txt
           uv run pip-audit --strict --requirement /tmp/requirements.txt --disable-pip
       - name: OpenAPI document is current
+        # Runs even when tests fail, so a schema change and a test fix can land in one iteration.
+        if: success() || failure()
         run: |
           if ! uv run python -m codify_api.openapi_export apps/web/src/api/openapi.json --check; then
             .github/scripts/emit-lockfile.sh apps/web/src/api/openapi.json; fi

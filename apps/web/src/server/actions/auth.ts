@@ -41,7 +41,7 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
   redirect('/login?notice=signup');
 }
 
-export async function activateAccountAction(_: FormState): Promise<FormState> {
+export async function activateAccountAction(): Promise<FormState> {
   const jar = await cookies();
   const token = jar.get(ACTIVATE_COOKIE)?.value;
   if (!token) return { error: 'This activation link is invalid or has expired.' };

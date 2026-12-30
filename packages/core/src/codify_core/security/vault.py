@@ -78,9 +78,13 @@ class Vault:
             version, kid, wrapped, sealed = blob.split(".")
             if version != VERSION:
                 raise ValueError(version)
-            return kid, b64url_decode(wrapped), b64url_decode(sealed)
+            w, v = b64url_decode(wrapped), b64url_decode(sealed)
         except ValueError as exc:
             raise VaultError("malformed blob") from exc
+        # nonce (12) + 32-byte key + tag (16); nonce (12) + tag (16) + at least an empty value.
+        if len(w) != 12 + 32 + 16 or len(v) < 12 + 16:
+            raise VaultError("malformed blob")
+        return kid, w, v
 
     def _unwrap(self, kid: str, wrapped: bytes) -> bytes:
         try:
