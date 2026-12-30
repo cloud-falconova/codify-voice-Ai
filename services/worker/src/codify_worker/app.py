@@ -28,7 +28,7 @@ from codify_core.identity.email import render
 from codify_core.identity.service import Identity
 from codify_core.observability.logging import configure
 from codify_core.outbox import diagnostics, processing, store
-from codify_core.security.ratelimit import RateLimiter
+from codify_core.security.ratelimit import RateLimiter, limiter_secret
 
 settings = get_settings()
 configure("worker", settings.log_level)
@@ -73,7 +73,8 @@ def identity() -> Identity:
     global _identity  # noqa: PLW0603 - one lazily created service per worker process
     if _identity is None:
         client = redis.Redis.from_url(settings.redis_url.get_secret_value() or "redis://localhost:6379/0")
-        _identity = Identity(settings, session_factory(), RateLimiter(client), client)
+        secret = limiter_secret(settings.auth_signing_keys.get_secret_value())
+        _identity = Identity(settings, session_factory(), RateLimiter(client, secret=secret), client)
     return _identity
 
 

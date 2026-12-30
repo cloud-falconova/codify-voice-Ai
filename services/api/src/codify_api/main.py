@@ -27,7 +27,7 @@ from codify_core.identity import apikeys
 from codify_core.identity.rbac import Principal
 from codify_core.identity.service import Identity
 from codify_core.observability.logging import configure
-from codify_core.security.ratelimit import RateLimitedError, RateLimiter
+from codify_core.security.ratelimit import RateLimitedError, RateLimiter, limiter_secret
 
 log = logging.getLogger("codify.api")
 
@@ -69,7 +69,8 @@ def create_app(  # noqa: PLR0915 - the factory wires every cross-cutting concern
         rclient = redis.Redis.from_url(
             settings.redis_url.get_secret_value() or "redis://localhost:6379/0", socket_timeout=2
         )
-        identity = Identity(settings, sessionmaker(db, expire_on_commit=False), RateLimiter(rclient), rclient)
+        limiter = RateLimiter(rclient, secret=limiter_secret(settings.auth_signing_keys.get_secret_value()))
+        identity = Identity(settings, sessionmaker(db, expire_on_commit=False), limiter, rclient)
     idn: Identity = identity
     app.state.identity = idn
     for r in (auth.router, account.router, workspace.router, workspace.invitations_router):

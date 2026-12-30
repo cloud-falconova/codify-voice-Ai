@@ -1,6 +1,6 @@
 """Write the API's OpenAPI document (used to generate the web app's typed client).
 
-    python -m codify_api.openapi_export apps/web/src/api/openapi.json [--check]
+python -m codify_api.openapi_export apps/web/src/api/openapi.json [--check]
 """
 
 from __future__ import annotations
@@ -17,7 +17,9 @@ from codify_core.config import Settings
 
 def render() -> str:
     # No connections are opened: the engine is lazy and only the route table is inspected.
-    app = create_app(Settings(env="test"), engine=create_engine("postgresql+psycopg://openapi@127.0.0.1:1/none"))
+    app = create_app(
+        Settings(env="test"), engine=create_engine("postgresql+psycopg://openapi@127.0.0.1:1/none")
+    )
     return json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n"
 
 

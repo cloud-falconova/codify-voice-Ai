@@ -57,10 +57,10 @@ test('the app requires a session', async ({ page }) => {
 });
 
 test('one-time link tokens are moved out of the URL', async ({ page }) => {
-  const res = await page.request.get('/reset-password?token=abc123def456', { maxRedirects: 0 });
+  const res = await page.request.get('/reset-password?token=placeholder', { maxRedirects: 0 });
   expect(res.status()).toBe(303);
   expect(res.headers().location).toMatch(/\/reset-password$/);
-  expect(res.headers()['set-cookie'] ?? '').toMatch(/cv_reset=abc123def456; .*HttpOnly/i);
+  expect(res.headers()['set-cookie'] ?? '').toMatch(/cv_reset=placeholder; .*HttpOnly/i);
 });
 
 test('health endpoint', async ({ request }) => {
