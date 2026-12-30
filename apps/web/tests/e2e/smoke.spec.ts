@@ -28,8 +28,14 @@ test('home renders with strict CSP, honest status and no accessibility violation
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByText('Simulated', { exact: true })).toBeVisible();
   await noViolations(page);
-  await page.screenshot({ path: `test-results/home-${info.project.name}.png`, fullPage: true });
+  // Checked before the screenshot: Playwright's caret-hiding style is (correctly) refused by our CSP
+  // in WebKit and would otherwise show up as a console error that the app did not cause.
   expect(errors).toEqual([]);
+  await page.screenshot({
+    path: `test-results/home-${info.project.name}.png`,
+    fullPage: true,
+    caret: 'initial',
+  });
 });
 
 for (const [path, heading] of [

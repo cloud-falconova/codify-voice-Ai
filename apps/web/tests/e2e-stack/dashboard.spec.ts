@@ -116,6 +116,8 @@ test('dashboard shows exact values, edits and persists layout, guards unsaved ch
   await search.getByRole('combobox').fill('zzzz-no-match');
   await expect(search.getByText(/No matches for/)).toBeVisible();
   await search.getByRole('combobox').fill('dash key');
+  // Results for an earlier query are never reused, so wait for this query's answer.
+  await expect(search.getByRole('option', { name: /Dash key/ })).toBeVisible();
   await search.getByRole('combobox').press('Enter');
   await expect(page).toHaveURL(/\/app\/developers$/);
 
