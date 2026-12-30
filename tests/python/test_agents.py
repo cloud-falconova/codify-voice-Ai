@@ -117,11 +117,12 @@ def get(c: TestClient, h: H, agent_id: str) -> dict[str, Any]:
 def put_draft(
     c: TestClient, h: H, agent: dict[str, Any], draft: dict[str, Any] | None = None
 ) -> httpx.Response:
-    return c.put(
+    r: httpx.Response = c.put(
         f"/v1/agents/{agent['id']}/draft",
         headers=h,
         json={"draft": draft or agent["draft"], "revision": agent["draft_revision"]},
     )
+    return r
 
 
 def preview(c: TestClient, h: H, agent_id: str) -> dict[str, Any]:
@@ -532,11 +533,12 @@ def test_knowledge_upload_scan_async_indexing_and_tenant_scoped_retrieval(
     org = uuid.UUID(who["workspace"]["id"])
 
     def up(name: str, data: bytes, hdr: H = h) -> httpx.Response:
-        return api.post(
+        r: httpx.Response = api.post(
             f"/v1/agents/{aid}/documents",
             headers=hdr,
             json={"filename": name, "content_base64": base64.b64encode(data).decode()},
         )
+        return r
 
     assert "Only .txt" in up("x.exe", b"MZ").json()["error"]["fields"]["file"]
     assert (

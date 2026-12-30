@@ -1,8 +1,10 @@
 """Validation of agent drafts submitted by people or API clients.
 
 The models mirror :mod:`codify_core.agents.draft` and reject unknown fields, so a stored draft
-always has exactly the expected shape. Lengths and list sizes are capped here; publish validation
-(:mod:`codify_core.agents.validation`) then checks meaning, such as undefined variables.
+always has exactly the expected shape. Every field is required (clients send whole drafts, as read
+from the API), which also keeps one OpenAPI schema for both directions. Lengths and list sizes are
+capped here; publish validation (:mod:`codify_core.agents.validation`) then checks meaning, such as
+undefined variables.
 """
 
 from __future__ import annotations
@@ -23,10 +25,10 @@ class _Strict(BaseModel):
 
 
 class IdentityModel(_Strict):
-    display_name: str = Field(default="", max_length=60)
-    business_name: str = Field(default="", max_length=80)
-    persona: str = Field(default="", max_length=400)
-    tone: Literal["warm", "formal", "concise"] = "warm"
+    display_name: str = Field(max_length=60)
+    business_name: str = Field(max_length=80)
+    persona: str = Field(max_length=400)
+    tone: Literal["warm", "formal", "concise"]
 
 
 class ModesModel(_Strict):
@@ -36,20 +38,20 @@ class ModesModel(_Strict):
 
 class LocaleModel(_Strict):
     code: LocaleCode
-    greeting: str = Field(default="", max_length=400)
+    greeting: str = Field(max_length=400)
 
 
 class FactModel(_Strict):
     id: str = Field(pattern=ITEM_ID)
-    topic: str = Field(default="", max_length=60)
-    question: str = Field(default="", max_length=300)
-    answer: str = Field(default="", max_length=1000)
+    topic: str = Field(max_length=60)
+    question: str = Field(max_length=300)
+    answer: str = Field(max_length=1000)
     status: Literal["draft", "approved"]
 
 
 class RuleModel(_Strict):
     id: str = Field(pattern=ITEM_ID)
-    text: str = Field(default="", max_length=500)
+    text: str = Field(max_length=500)
     status: Literal["draft", "approved"]
 
 
@@ -58,16 +60,16 @@ class VariableModel(_Strict):
     type: Literal["string", "number", "date", "phone"]
     required: bool
     source: Literal["business", "caller", "lead"]
-    default_value: str = Field(default="", max_length=200)
+    default_value: str = Field(max_length=200)
     sensitivity: Literal["normal", "sensitive"]
 
 
 class OutcomeModel(_Strict):
     key: str = Field(pattern=NAME)
     type: Literal["string", "boolean", "enum", "datetime"]
-    description: str = Field(default="", max_length=300)
+    description: str = Field(max_length=300)
     required: bool
-    options: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=20)
+    options: list[Annotated[str, Field(max_length=40)]] = Field(max_length=20)
     sensitivity: Literal["normal", "sensitive"]
 
 
@@ -79,12 +81,12 @@ class ToolModel(_Strict):
 
 class EscalationModel(_Strict):
     mode: Literal["take_message", "human_transfer", "none"]
-    target: str = Field(default="", max_length=80)
+    target: str = Field(max_length=80)
 
 
 class VoiceModel(_Strict):
     profile_id: str = Field(max_length=40, pattern=r"^[a-z0-9-]{1,40}$")
-    model: Literal["deterministic-test"] = "deterministic-test"
+    model: Literal["deterministic-test"]
 
 
 class SettingsModel(_Strict):
@@ -92,7 +94,7 @@ class SettingsModel(_Strict):
     max_duration_sec: int = Field(ge=30, le=1800)
     silence_timeout_sec: int = Field(ge=3, le=60)
     recording: Literal["off", "with_notice"]
-    disclosure: str = Field(default="", max_length=300)
+    disclosure: str = Field(max_length=300)
 
 
 class DraftModel(_Strict):
@@ -100,12 +102,12 @@ class DraftModel(_Strict):
     modes: ModesModel
     locales: list[LocaleModel] = Field(max_length=5)
     default_locale: LocaleCode
-    instructions: str = Field(default="", max_length=6000)
-    facts: list[FactModel] = Field(default_factory=list, max_length=200)
-    rules: list[RuleModel] = Field(default_factory=list, max_length=100)
-    variables: list[VariableModel] = Field(default_factory=list, max_length=50)
-    outcomes: list[OutcomeModel] = Field(default_factory=list, max_length=40)
-    tools: list[ToolModel] = Field(default_factory=list, max_length=10)
+    instructions: str = Field(max_length=6000)
+    facts: list[FactModel] = Field(max_length=200)
+    rules: list[RuleModel] = Field(max_length=100)
+    variables: list[VariableModel] = Field(max_length=50)
+    outcomes: list[OutcomeModel] = Field(max_length=40)
+    tools: list[ToolModel] = Field(max_length=10)
     escalation: EscalationModel
     voice: VoiceModel
     settings: SettingsModel
