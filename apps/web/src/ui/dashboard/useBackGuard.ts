@@ -27,7 +27,8 @@ export function useBackGuard(dirty: boolean, onBack: () => void) {
   const onBackRef = useRef(onBack);
   const dirtyRef = useRef(dirty);
   const leaving = useRef(false);
-  const generation = useRef(0);
+  // A stable box, read in deferred cleanups: they must see the latest generation, not a snapshot.
+  const generation = useRef({ n: 0 });
 
   useEffect(() => {
     onBackRef.current = onBack;
@@ -36,7 +37,8 @@ export function useBackGuard(dirty: boolean, onBack: () => void) {
 
   useEffect(() => {
     if (!dirty) return;
-    const mine = ++generation.current;
+    const gen = generation.current;
+    const mine = ++gen.n;
     leaving.current = false;
     if (!isArmed()) arm(currentState());
     const onPop = (e: PopStateEvent) => {
@@ -53,7 +55,7 @@ export function useBackGuard(dirty: boolean, onBack: () => void) {
       // press leaves as usual. Deferred, so an immediate re-arm (React re-running effects in
       // development) is not undone.
       window.setTimeout(() => {
-        if (generation.current === mine && !dirtyRef.current && !leaving.current && isArmed()) {
+        if (gen.n === mine && !dirtyRef.current && !leaving.current && isArmed()) {
           window.history.back();
         }
       }, 0);
