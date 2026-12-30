@@ -2,7 +2,7 @@
 name = "codify-worker"
 version = "0.2.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["codify-core", "celery[redis]>=5.7,<5.8"]
+dependencies = ["codify-core", "celery[redis]>=5.4,<5.8"]
 
 [build-system]
 requires = ["hatchling>=1.27"]

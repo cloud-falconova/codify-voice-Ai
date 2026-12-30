@@ -8,14 +8,16 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "gen:api": "openapi-typescript src/api/openapi.json -o src/api/schema.d.ts",
+    "dev": "pnpm gen:api && next dev",
+    "build": "pnpm gen:api && next build",
     "start": "next start",
     "lint": "eslint . --max-warnings=0",
     "format:check": "prettier --check .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "pnpm gen:api && tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:stack": "playwright test --config playwright.stack.config.ts"
   },
   "dependencies": {
     "next": "16.5.3",
@@ -30,6 +32,7 @@
     "@types/react-dom": "19.3.0",
     "eslint": "9.39.5",
     "eslint-config-next": "16.5.3",
+    "openapi-typescript": "7.13.0",
     "prettier": "3.10.3",
     "typescript": "5.9.3",
     "vitest": "3.2.7"

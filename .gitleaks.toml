@@ -5,5 +5,5 @@ useDefault = true
 # Synthetic test fixtures that look like secrets by design (no real credentials).
 [allowlist]
 description = "Synthetic test values"
-regexes = ['''sk_test_SUPERSECRET123''', '''sk_test_abcdefgh12345''']
+regexes = ['''sk_test_SUPERSECRET123''', '''sk_test_abcdefgh12345''', '''abc123def456''']
 paths = ['''docs/screenshots/''']

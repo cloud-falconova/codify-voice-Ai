@@ -7,6 +7,12 @@ x-python-env: &python-env
   CODIFY_DATABASE_URL: postgresql+psycopg://codify_app:${CODIFY_APP_PASSWORD:?set in .env}@postgres:5432/codify
   CODIFY_REDIS_URL: redis://redis:6379/0
   CODIFY_LIVEKIT_URL: http://livekit:7880
+  CODIFY_AUTH_SIGNING_KEYS: ${CODIFY_AUTH_SIGNING_KEYS:?set in .env}
+  CODIFY_VAULT_KEYS: ${CODIFY_VAULT_KEYS:?set in .env}
+  CODIFY_BFF_SHARED_SECRET: ${CODIFY_BFF_SHARED_SECRET:?set in .env}
+  CODIFY_PUBLIC_WEB_URL: ${CODIFY_PUBLIC_WEB_URL:-http://localhost:3000}
+  CODIFY_SMTP_HOST: mailpit
+  CODIFY_SMTP_PORT: "1025"
 
 services:
   postgres:
@@ -16,6 +22,7 @@ services:
       CODIFY_OWNER_PASSWORD: ${CODIFY_OWNER_PASSWORD:?set in .env}
       CODIFY_APP_PASSWORD: ${CODIFY_APP_PASSWORD:?set in .env}
       CODIFY_OPS_PASSWORD: ${CODIFY_OPS_PASSWORD:?set in .env}
+      CODIFY_WORKER_PASSWORD: ${CODIFY_WORKER_PASSWORD:?set in .env}
     volumes:
       - ./deploy/postgres/bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
       - pgdata:/var/lib/postgresql/data
@@ -72,7 +79,10 @@ services:
   worker:
     build: { context: ., dockerfile: deploy/docker/python.Dockerfile, args: { PACKAGE: codify-worker } }
     image: codify/python-worker:dev
-    environment: *python-env
+    environment:
+      <<: *python-env
+      # Workers use their own role: it inherits the app role and adds the delivery functions.
+      CODIFY_DATABASE_URL: postgresql+psycopg://codify_worker:${CODIFY_WORKER_PASSWORD:?set in .env}@postgres:5432/codify
     command: ["celery", "-A", "codify_worker.app", "worker", "-Q", "dispatch,delivery,ingest,maintenance", "-c", "2", "-l", "INFO"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -86,7 +96,10 @@ services:
   beat:
     image: codify/python-worker:dev
     pull_policy: never  # built locally by the sibling service
-    environment: *python-env
+    environment:
+      <<: *python-env
+      # Workers use their own role: it inherits the app role and adds the delivery functions.
+      CODIFY_DATABASE_URL: postgresql+psycopg://codify_worker:${CODIFY_WORKER_PASSWORD:?set in .env}@postgres:5432/codify
     command: ["celery", "-A", "codify_worker.app", "beat", "-l", "INFO", "--schedule", "/tmp/celerybeat-schedule"]
     depends_on:
       worker: { condition: service_healthy }
@@ -108,7 +121,14 @@ services:
     build: { context: ., dockerfile: deploy/docker/web.Dockerfile }
     image: codify/web:dev
     environment:
+      CODIFY_ENV: ${CODIFY_ENV:-development}
       CODIFY_API_URL: http://api:8000
+      CODIFY_WEB_SESSION_KEY: ${CODIFY_WEB_SESSION_KEY:?set in .env}
+      CODIFY_BFF_SHARED_SECRET: ${CODIFY_BFF_SHARED_SECRET:?set in .env}
+      # Local http only. Production serves https, where cookies are Secure with the __Host- prefix.
+      CODIFY_WEB_COOKIE_SECURE: ${CODIFY_WEB_COOKIE_SECURE:-false}
+      # Local stack: no proxy in front of the web app (see .env.example).
+      CODIFY_TRUSTED_PROXY_HOPS: ${CODIFY_TRUSTED_PROXY_HOPS:-0}
     depends_on:
       api: { condition: service_healthy }
     healthcheck:

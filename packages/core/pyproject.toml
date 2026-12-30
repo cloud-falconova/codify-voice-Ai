@@ -3,12 +3,17 @@ name = "codify-core"
 version = "0.2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "pydantic>=2.14,<3",
-  "pydantic-settings>=2.16,<3",
-  "sqlalchemy>=2.1,<2.2",
-  "psycopg[binary]>=3.3,<4",
-  "alembic>=1.20,<2",
-  "redis>=8.2,<9",
+  "pydantic>=2.10,<3",
+  "pydantic-settings>=2.6,<3",
+  "sqlalchemy>=2.0.36,<2.2",
+  "psycopg[binary]>=3.2,<4",
+  "alembic>=1.14,<2",
+  "redis>=5.2,<9",
+  "argon2-cffi>=23.1",
+  "pyjwt>=2.10,<3",
+  "cryptography>=44",
+  "httpx>=0.28,<0.30",
+  "httpcore>=1.0,<2",
 ]
 
 [build-system]

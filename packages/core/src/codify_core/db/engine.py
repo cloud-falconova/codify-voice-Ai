@@ -75,6 +75,23 @@ def tenant_transaction(
 
 
 @contextmanager
+def user_transaction(session_factory: sessionmaker[Session], *, user_id: uuid.UUID) -> Iterator[Session]:
+    """A transaction bound to one user and no org: only that user's own rows are visible
+    (their profile, sessions, memberships and the names of their workspaces)."""
+    if not isinstance(user_id, uuid.UUID):
+        raise TypeError("user_id must be a UUID from an authenticated source")
+    with session_factory() as session, session.begin():
+        session.execute(
+            text(
+                "SELECT set_config('app.org_id', '', true), set_config('app.user_id', :user, true),"
+                " set_config('app.role', '', true)"
+            ),
+            {"user": str(user_id)},
+        )
+        yield session
+
+
+@contextmanager
 def global_transaction(session_factory: sessionmaker[Session]) -> Iterator[Session]:
     """A transaction with NO tenant context. Tenant tables are invisible here by design."""
     with session_factory() as session, session.begin():

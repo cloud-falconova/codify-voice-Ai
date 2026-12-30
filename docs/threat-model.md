@@ -49,8 +49,26 @@ Tenant data (agents, knowledge, transcripts, recordings, contacts, consent evide
 | T24 | 6        | Secret exposure after key compromise (I)                                       | Envelope encryption with rotatable KEK; immediate invalidation of rotated webhook/API/source secrets                                                                                                                                                     | rotation tests (design §12)                                                             |
 | T25 | —        | Data inconsistency at cut-over (T)                                             | Synthetic-only cut-over with a pre-flight check; importer with ledger/audit reconciliation if ever needed                                                                                                                                                | cut-over check (design §11)                                                             |
 
+## Phase 2 additions (identity hardening after review, 30 Dec 2026)
+
+| ID  | Threat | Mitigation | Test |
+|-----|--------|------------|------|
+| T26 | Address squatting: someone registers another person's email and enables MFA (S) | Accounts are created only from an emailed activation link (`pending_signups`, 24 h, single use, first activation wins); activation also requires the password chosen at signup | `test_activation_links_are_single_use_and_the_first_wins`, enumeration test |
+| T27 | Sign-in denial for everyone through a shared rate-limit bucket (D) | Per-IP limits use addresses vouched for by trusted proxies only (`CODIFY_TRUSTED_PROXY_HOPS`, right-most N-th hop); BFF requests without an address share a bucket with 10× limits; production web refuses to start without the setting | `test_bff_requests_without_an_address_share_a_bounded_bucket`, `clientIpFrom` unit tests |
+| T28 | Targeted lockout of one account (D) | Per-account limits keyed by account and address, plus a higher account-wide cap | `test_one_address_cannot_lock_the_owner_out_of_sign_in` |
+| T29 | Second-factor brute force over days (S) | 5 attempts per 5 min plus a daily cap on wrong codes; separate bucket for self-management | MFA rate-limit tests |
+| T30 | Borrowed session attaches an attacker's authenticator, or keeps access after MFA is enabled (E) | Enrolment needs the password; enabling MFA revokes all other sessions; every request checks the session reached the user's required level | `test_turning_mfa_on_ends_password_only_sessions` |
+| T31 | Lost authenticator leads to lockout (D) | Recovery codes unlock disable and regenerate | `test_recovery_codes_unlock_disable_and_regenerate_without_the_device` |
+| T32 | Lost refresh response ends a legitimate session (D) | Rotation stores the successor sealed with the vault (bound to the rotated token); a retry inside the 30 s grace gets the same successor; successors are cleared after the window and on revocation | `test_refresh_retry_inside_grace_window_gets_the_same_successor` |
+| T33 | API role reads delivery queues containing one-time links (I) | Email and vault maintenance functions are granted only to `codify_worker` | `test_worker_only_functions_are_not_callable_by_the_api_role` |
+| T34 | Departed member's API keys keep working or return on re-invite (E) | Removing a member revokes their keys in the same transaction; key authentication checks membership and disabled users | `test_removing_a_member_revokes_their_keys_and_failed_key_calls_are_logged` |
+
 ## Residual risks (accepted until stated phase)
 
 - No independent penetration test (before any live launch).
+- Unsaved-changes guard: multi-entry Back jumps and browser-handled swipe gestures can bypass it
+  (browser limitation); single Back presses are intercepted and tested.
+- A refresh response lost by the browser ends the session if no other request arrives within the
+  30-second grace window (the user signs in again; no data is lost).
 - KMS/Vault integration validated only with a local implementation until production infrastructure exists.
 - Legal/regulatory interpretation (TRAI, DPDP, recording consent) is outside engineering scope and must be reviewed by counsel before Phase 7.

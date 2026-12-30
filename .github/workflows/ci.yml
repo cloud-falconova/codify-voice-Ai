@@ -75,6 +75,8 @@ jobs:
           persist-credentials: false
       - name: Actions pinned to SHAs; no privileged triggers or write-all
         run: .github/scripts/check-workflows.sh
+      - name: Workspace skills match their reviewed manifest
+        run: .github/scripts/check-skills.sh
 
   lock:
     name: lockfiles
@@ -135,10 +137,14 @@ jobs:
       CODIFY_OWNER_PASSWORD: ci-owner
       CODIFY_APP_PASSWORD: ci-app
       CODIFY_OPS_PASSWORD: ci-ops
+      CODIFY_WORKER_PASSWORD: ci-worker
       CODIFY_ENV: test
       CODIFY_DATABASE_URL: postgresql+psycopg://codify_app:ci-app@localhost:5432/codify
       CODIFY_MIGRATIONS_DATABASE_URL: postgresql+psycopg://codify_owner:ci-owner@localhost:5432/codify
       CODIFY_REDIS_URL: redis://localhost:6379/0
+      CODIFY_TEST_SUPERUSER_URL: postgresql+psycopg://postgres:ci-superuser@localhost:5432/codify
+      CODIFY_TEST_OPS_URL: postgresql+psycopg://codify_ops:ci-ops@localhost:5432/codify
+      CODIFY_TEST_WORKER_URL: postgresql+psycopg://codify_worker:ci-worker@localhost:5432/codify
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,6 +163,8 @@ jobs:
         run: uv run lint-imports
       - name: Bootstrap database roles
         run: deploy/postgres/bootstrap.sh
+      - name: Bootstrap is re-runnable (upgrades existing clusters)
+        run: deploy/postgres/bootstrap.sh
       - name: Migrations up, down, up
         run: |
           uv run alembic upgrade head
@@ -168,6 +176,12 @@ jobs:
         run: |
           uv export --locked --all-packages --no-dev --no-emit-workspace --format requirements-txt > /tmp/requirements.txt
           uv run pip-audit --strict --requirement /tmp/requirements.txt --disable-pip
+      - name: OpenAPI document is current
+        # Runs even when tests fail, so a schema change and a test fix can land in one iteration.
+        if: success() || failure()
+        run: |
+          if ! uv run python -m codify_api.openapi_export apps/web/src/api/openapi.json --check; then
+            .github/scripts/emit-lockfile.sh apps/web/src/api/openapi.json; fi
 
   web:
     name: web-checks
@@ -198,8 +212,8 @@ jobs:
       - run: pnpm typecheck
       - name: Dependency audit (pnpm)
         run: pnpm audit --prod --audit-level high
-      - run: pnpm exec playwright install --with-deps chromium
-      - name: Browser and accessibility tests
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Browser and accessibility tests (Chromium, Firefox, WebKit; phone to desktop)
         run: pnpm test:e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -221,9 +235,12 @@ jobs:
           persist-credentials: false
       - name: Local-only credentials
         run: |
-          for v in POSTGRES_SUPERUSER_PASSWORD CODIFY_OWNER_PASSWORD CODIFY_APP_PASSWORD CODIFY_OPS_PASSWORD; do
+          for v in POSTGRES_SUPERUSER_PASSWORD CODIFY_OWNER_PASSWORD CODIFY_APP_PASSWORD CODIFY_OPS_PASSWORD CODIFY_WORKER_PASSWORD; do
             echo "$v=$(openssl rand -hex 16)" >> .env; done
           echo "CODIFY_ENV=test" >> .env
+          k() { openssl rand -base64 32 | tr '+/' '-_' | tr -d '='; }
+          { echo "CODIFY_AUTH_SIGNING_KEYS=ci=$(k)"; echo "CODIFY_VAULT_KEYS=ci=$(k)"
+            echo "CODIFY_BFF_SHARED_SECRET=$(k)"; echo "CODIFY_WEB_SESSION_KEY=$(k)"; } >> .env
       - name: Build and start every service (wait for health)
         run: docker compose up -d --build --wait --wait-timeout 300
       - name: Service status
@@ -251,6 +268,22 @@ jobs:
             sleep 1
           done
           echo "event not completed (status=$s)"; docker compose logs worker beat | tail -80; exit 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Browser journey against the full stack (signup, MFA, invite, API key, reset)
+        working-directory: apps/web
+        run: |
+          npm install -g "$(node -p "require('./package.json').packageManager")"
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:stack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: stack-screenshots
+          path: apps/web/test-results
+          retention-days: 14
       - name: Backup and restore drill
         run: .github/scripts/backup-restore-drill.sh
       - name: Install Trivy (checksum verified)
@@ -293,6 +326,10 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-extended
+          # Reviewed third-party skill files are documentation/tooling, not product code.
+          config: |
+            paths-ignore:
+              - .kiro/skills
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:${{ matrix.language }}"

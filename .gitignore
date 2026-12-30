@@ -17,3 +17,7 @@ apps/web/.next/
 apps/web/node_modules/
 apps/web/test-results/
 apps/web/playwright-report/
+apps/web/src/api/schema.d.ts
+
+# Reviewed third-party skill data (see .kiro/skills/PROVENANCE.md)
+!.kiro/skills/**/data/

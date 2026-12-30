@@ -186,3 +186,15 @@ def test_worker_killed_mid_task_is_redelivered_and_completes_exactly_once(
     finally:
         proc2.terminate()
         proc2.wait(timeout=15)
+
+
+def test_only_allow_listed_tasks_run_without_a_tenant() -> None:
+    import inspect
+
+    from codify_worker import app as worker
+
+    names = [n for n in worker.app.tasks if n.startswith("codify.")]
+    assert set(worker.GLOBAL_TASKS) <= set(names)
+    for name in names:
+        params = inspect.signature(worker.app.tasks[name].run).parameters
+        assert name in worker.GLOBAL_TASKS or "org_id" in params, f"{name} must take org_id"

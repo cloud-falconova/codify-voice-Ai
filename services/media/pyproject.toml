@@ -4,7 +4,7 @@ version = "0.2.0"
 requires-python = ">=3.12,<3.13"
 # Phase 1: health and LiveKit reachability only. The LiveKit Agents SDK is added in Phase 6
 # after its API is checked against the version resolved in CI.
-dependencies = ["httpx>=0.29,<0.30", "pydantic-settings>=2.16,<3"]
+dependencies = ["httpx>=0.28,<0.30", "pydantic-settings>=2.6,<3"]
 
 [build-system]
 requires = ["hatchling>=1.27"]

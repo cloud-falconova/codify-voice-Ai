@@ -40,6 +40,21 @@ def owner_engine() -> Iterator[Engine]:
 
 
 @pytest.fixture(scope="session")
+def super_engine() -> Iterator[Engine]:
+    """Cluster superuser: test-only inspection of rows the runtime role must never see."""
+    engine = make_engine(_url("CODIFY_TEST_SUPERUSER_URL"), pool_size=1)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def ops_engine() -> Iterator[Engine]:
+    engine = make_engine(_url("CODIFY_TEST_OPS_URL"), pool_size=1)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture(scope="session")
 def factory(app_engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(app_engine, expire_on_commit=False)
 

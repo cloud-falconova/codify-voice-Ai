@@ -8,3 +8,4 @@ legacy
 docs/screenshots
 apps/web/test-results
 apps/web/playwright-report
+.kiro
