@@ -68,7 +68,7 @@ def test_access_tokens_roundtrip_and_reject_tampering() -> None:
         signer.verify_mfa_challenge(tok)
     # alg=none and foreign keys are rejected.
     claims = jwt.decode(tok, options={"verify_signature": False})
-    unsigned = jwt.encode(claims, key=None, algorithm="none", headers={"kid": "k1"})
+    unsigned = jwt.encode(claims, key="", algorithm="none", headers={"kid": "k1"})
     with pytest.raises(InvalidTokenError):
         signer.verify_access(unsigned)
     with pytest.raises(InvalidTokenError):

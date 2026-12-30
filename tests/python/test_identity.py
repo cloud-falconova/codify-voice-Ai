@@ -600,7 +600,7 @@ def test_vault_rotation_rewraps_without_downtime_then_rejects_the_retired_key(
     def mfa_login(c: TestClient, offset: int) -> int:
         ch = c.post("/v1/auth/login", json={"email": email, "password": PW}).json()["mfa_token"]
         code = totp.code_at(secret, totp.current_step() + offset)
-        return c.post("/v1/auth/mfa/verify", json={"mfa_token": ch, "code": code}).status_code
+        return int(c.post("/v1/auth/mfa/verify", json={"mfa_token": ch, "code": code}).status_code)
 
     assert mfa_login(c2, 1) == 200  # old blobs still open while the new key is active
     while account.rewrap_stale_secrets(rotating):
