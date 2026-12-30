@@ -16,7 +16,7 @@ try {
 } catch {
   pw = null;
 }
-const SHOTS = new URL('../../docs/screenshots/', import.meta.url).pathname;
+const SHOTS = new URL('../../../docs/screenshots/', import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
 const { ctx } = testCtx();
 ctx.config.allowPrivateEgress = true; // webhook form test uses a non-routable example host
