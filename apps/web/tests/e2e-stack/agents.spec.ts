@@ -46,7 +46,7 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   await expect(saveStatus(page)).toContainText('Draft saved');
   await expect(page.getByRole('heading', { name: /^1 blocker/ })).toBeVisible();
   await page.getByRole('tab', { name: 'Identity & modes' }).click();
-  await page.getByRole('button', { name: 'Go to field: locales[1].greeting' }).click();
+  await page.getByRole('button', { name: /^Go to field\s*:?\s*locales\[1\]\.greeting$/ }).click();
   await expect(greeting).toBeFocused();
   await expect(page.getByRole('tab', { name: /Conversation & languages/ })).toHaveAttribute(
     'aria-selected',

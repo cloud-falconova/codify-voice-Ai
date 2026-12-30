@@ -59,6 +59,14 @@ export async function linkFromEmail(to: string, subject: RegExp): Promise<string
 }
 
 export async function accessible(page: Page): Promise<void> {
+  // Let entrance animations finish first: axe measures colours as rendered, and text that is still
+  // fading in reports a lower contrast than people see once the page settles.
+  await page.evaluate(async () => {
+    const finite = document
+      .getAnimations()
+      .filter((a) => a.effect?.getTiming().iterations !== Infinity);
+    await Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
+  });
   const axe = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
     .analyze();
