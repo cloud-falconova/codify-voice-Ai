@@ -38,7 +38,7 @@ const UNAVAILABLE: ApiError = {
 };
 
 export async function call<T>(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   opts: CallOptions = {},
 ): Promise<ApiResult<T>> {

@@ -64,7 +64,7 @@ export async function requireSession(): Promise<SessionData> {
 
 /** Authenticated API call from a page. A 401 means the session is gone: sign in again. */
 export async function authed<T>(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   s: SessionData,
   opts: Omit<CallOptions, 'token'> = {},

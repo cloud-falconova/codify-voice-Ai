@@ -80,7 +80,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
           headers: { accept: 'application/json' },
         });
         if (res.status === 401) {
-          window.location.assign('/login?notice=expired');
+          router.replace('/login?notice=expired');
           return;
         }
         if (!res.ok) throw new Error(String(res.status));
@@ -98,7 +98,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [term, attempt]);
+  }, [term, attempt, router]);
 
   const searching = term.length >= 2;
   const current: typeof res =
@@ -129,7 +129,6 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
     inputRef.current?.focus();
   };
 
-  let lastGroup: Result['type'] | null = null;
   const statusText =
     status === 'loading'
       ? 'Searching…'
@@ -194,8 +193,7 @@ export function SearchPalette({ open, onClose }: { open: boolean; onClose: () =>
       ) : null}
       <ul className="results" id={listId} role="listbox" aria-label="Search results">
         {results.map((r, i) => {
-          const header = r.type !== lastGroup ? GROUP[r.type].label : null;
-          lastGroup = r.type;
+          const header = i === 0 || results[i - 1]?.type !== r.type ? GROUP[r.type].label : null;
           return (
             <li key={`${r.type}-${r.id}`} role="presentation">
               {header ? (

@@ -10,6 +10,7 @@ import {
   useState,
   useTransition,
   type DragEvent,
+  type KeyboardEvent,
 } from 'react';
 import { formatTime } from '@/lib/format';
 import { resetLayoutAction, saveLayoutAction, type LayoutItem } from '@/server/actions/preferences';

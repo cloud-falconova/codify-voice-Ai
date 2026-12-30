@@ -291,6 +291,41 @@
         "title": "CreateOrgIn",
         "type": "object"
       },
+      "DashboardOut": {
+        "properties": {
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "layout": {
+            "$ref": "#/components/schemas/LayoutOut"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/WidgetOut"
+            },
+            "title": "Widgets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generated_at",
+          "timezone",
+          "simulated",
+          "widgets",
+          "layout"
+        ],
+        "title": "DashboardOut",
+        "type": "object"
+      },
       "Done": {
         "properties": {
           "status": {
@@ -407,6 +442,79 @@
         "title": "InviteIn",
         "type": "object"
       },
+      "LayoutIn": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutItemOut"
+            },
+            "maxItems": 40,
+            "title": "Items",
+            "type": "array"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "version"
+        ],
+        "title": "LayoutIn",
+        "type": "object"
+      },
+      "LayoutItemOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "size": {
+            "enum": [
+              "s",
+              "m",
+              "l"
+            ],
+            "title": "Size",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "size"
+        ],
+        "title": "LayoutItemOut",
+        "type": "object"
+      },
+      "LayoutOut": {
+        "properties": {
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "version",
+          "is_default"
+        ],
+        "title": "LayoutOut",
+        "type": "object"
+      },
       "LoginIn": {
         "additionalProperties": false,
         "properties": {
@@ -516,6 +624,18 @@
           "joined_at": {
             "title": "Joined At",
             "type": "string"
+          },
+          "mfa_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Shown to workspace owners only.",
+            "title": "Mfa Enabled"
           },
           "name": {
             "title": "Name",
@@ -642,6 +762,64 @@
         "title": "OrgOut",
         "type": "object"
       },
+      "PreferenceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "additionalProperties": true,
+            "title": "Value",
+            "type": "object"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "value",
+          "version"
+        ],
+        "title": "PreferenceIn",
+        "type": "object"
+      },
+      "PreferenceOut": {
+        "properties": {
+          "key": {
+            "enum": [
+              "shell",
+              "dashboard"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when never saved; apply defaults.",
+            "title": "Value"
+          },
+          "version": {
+            "description": "Pass back unchanged when saving; 0 means not saved yet.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "version"
+        ],
+        "title": "PreferenceOut",
+        "type": "object"
+      },
       "RecoveryCodesOut": {
         "properties": {
           "recovery_codes": {
@@ -731,6 +909,44 @@
           "role"
         ],
         "title": "RoleIn",
+        "type": "object"
+      },
+      "SearchResultOut": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "member",
+              "invitation",
+              "api_key"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "title",
+          "subtitle",
+          "href"
+        ],
+        "title": "SearchResultOut",
         "type": "object"
       },
       "SessionOut": {
@@ -904,6 +1120,145 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WidgetOut": {
+        "properties": {
+          "available_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available In"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "default_size": {
+            "enum": [
+              "s",
+              "m",
+              "l"
+            ],
+            "title": "Default Size",
+            "type": "string"
+          },
+          "denominator_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denominator Label"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drill_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "kpi",
+              "ratio",
+              "breakdown",
+              "series",
+              "list",
+              "checklist",
+              "alerts"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "measurement": {
+            "title": "Measurement",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "forbidden",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "time_range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Range"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "category",
+          "description",
+          "kind",
+          "default_size",
+          "unit",
+          "measurement",
+          "time_range",
+          "denominator_label",
+          "drill_href",
+          "available_in",
+          "status"
+        ],
+        "title": "WidgetOut",
         "type": "object"
       },
       "WorkspaceRef": {
@@ -1867,6 +2222,88 @@
         ]
       }
     },
+    "/v1/workspace/dashboard": {
+      "get": {
+        "operationId": "dashboard_v1_workspace_dashboard_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Dashboard",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/dashboard/layout": {
+      "delete": {
+        "description": "Back to the role default. Implemented as saving the default, so other tabs see a new version.",
+        "operationId": "reset_layout_v1_workspace_dashboard_layout_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reset Layout",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "put": {
+        "operationId": "save_layout_v1_workspace_dashboard_layout_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayoutIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayoutOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Layout",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/v1/workspace/invitations": {
       "get": {
         "operationId": "list_invitations_v1_workspace_invitations_get",
@@ -2106,6 +2543,154 @@
           }
         },
         "summary": "Change Role",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/preferences/{key}": {
+      "get": {
+        "operationId": "get_preference_v1_workspace_preferences__key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "enum": [
+                "shell",
+                "dashboard"
+              ],
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Preference",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "put": {
+        "operationId": "put_preference_v1_workspace_preferences__key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "enum": [
+                "shell",
+                "dashboard"
+              ],
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Preference",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/v1/workspace/search": {
+      "get": {
+        "operationId": "search_v1_workspace_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 80,
+              "minLength": 2,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SearchResultOut"
+                  },
+                  "title": "Response Search V1 Workspace Search Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search",
         "tags": [
           "workspace"
         ]

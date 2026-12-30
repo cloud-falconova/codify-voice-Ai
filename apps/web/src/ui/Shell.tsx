@@ -24,7 +24,7 @@ function NavList({ pathname, onNavigate }: { pathname: string; onNavigate?: () =
                 href={item.href}
                 className="nav-link"
                 aria-current={active ? 'page' : undefined}
-                onClick={onNavigate}
+                {...(onNavigate ? { onClick: onNavigate } : {})}
               >
                 <Icon name={item.icon} />
                 <span className="nav-label">{item.label}</span>

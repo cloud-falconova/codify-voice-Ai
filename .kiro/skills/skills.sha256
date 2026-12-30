@@ -21,9 +21,6 @@ a9b6cadbd1cb9e7cb8398a3b445e0691d01e42ed5e5efa60a5d0c08c99c8100d  ./ui-ux-pro-ma
 03b89ae5e237ab2f23a2e9a7ecebd5d70e42776341d0d7eb7302393fbd79c26a  ./ui-ux-pro-max/data/ux-guidelines.csv
 a70245dd2ddd295d363cb162269aa692fae82ace82f435caf91ef79f5433565f  ./ui-ux-pro-max/references/pro-rules.md
 96abf9945ed3f0b14a304d45a4d0a1453cce37f8130977caad0940415167eb3c  ./ui-ux-pro-max/references/quick-reference.md
-bdeb1c7c1cf15bdb1b346785817b6aa559054347fd6bc918b331d1fca935bdd6  ./ui-ux-pro-max/scripts/__pycache__/core.cpython-311.pyc
-2feb726781eb5c3b7245cc7c6c9f48b7ad9d6d36e4412b9beb2eadbe5f466f83  ./ui-ux-pro-max/scripts/__pycache__/design_system.cpython-311.pyc
-d36f535fd773206b8b55d1f76d0590d2fbf20a21dcdca8a9314e7c4de77eef29  ./ui-ux-pro-max/scripts/__pycache__/reasoning_contract.cpython-311.pyc
 a0471e2331e5b4f2de392c8ae1c7ebc2d26eb43325479edeb5657f4b1d7a70e4  ./ui-ux-pro-max/scripts/core.py
 f5a887dc7bb349f357acf011243799363852fcd188814cecefde711acc750335  ./ui-ux-pro-max/scripts/design_system.py
 f6ecb2a5c653162942accced536e5df25d6de3d2b72d7901943981199195d83b  ./ui-ux-pro-max/scripts/preview.py
