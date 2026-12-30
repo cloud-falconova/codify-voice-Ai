@@ -153,7 +153,8 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   const phone = await browser.newContext({ ...devices['Pixel 7'] });
   const mobile = await phone.newPage();
   await signIn(mobile, owner, PASSWORD);
-  await mobile.goto(page.url().replace(/\/app$/, '/app/agents'));
+  await expect(mobile).toHaveURL(/\/app$/);
+  await mobile.goto('/app/agents');
   await mobile.getByRole('link', { name: 'Front desk' }).click();
   await expect(mobile.getByRole('tablist', { name: 'Builder sections' })).toBeVisible();
   await accessible(mobile);

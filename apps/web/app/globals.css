@@ -2051,10 +2051,11 @@ table.diff code {
   display: grid;
   gap: 2px;
 }
-/* Sticky headers and the draft bar must never cover the focused field (WCAG 2.4.11). */
-html {
-  scroll-padding-top: calc(var(--topbar) + var(--space-4));
-  scroll-padding-bottom: 96px;
+/* In the builder, the sticky top bar and draft bar must never cover the focused field (WCAG 2.4.11).
+   Scoped to the builder so scrolling elsewhere is unchanged. */
+.builder :is(input, select, textarea, button, [tabindex='-1']) {
+  scroll-margin-top: calc(var(--topbar) + var(--space-4));
+  scroll-margin-bottom: 96px;
 }
 @media (min-width: 1024px) {
   .inspector {
