@@ -109,9 +109,11 @@ def ip_subject(ip: str | None) -> str | None:
         addr = ipaddress.ip_address(ip.strip())
     except ValueError:
         return ip.strip()[:64]  # not an address (e.g. a test transport's peer name): use as given
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is None:
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
         return str(ipaddress.ip_network(f"{addr}/64", strict=False))
-    return str(addr.ipv4_mapped or addr)
+    return str(addr)
 
 
 def limiter_secret(signing_keys: str) -> bytes | None:
