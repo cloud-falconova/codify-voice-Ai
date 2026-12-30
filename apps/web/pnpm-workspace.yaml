@@ -1,0 +1,9 @@
+# pnpm settings for the web app (single-package workspace).
+packages:
+  - .
+
+# Supply-chain policy: never resolve or install a version published less than
+# 7 days ago (value in minutes). Applies locally and in CI; do not lower or add
+# exclusions without review. Verified independently by
+# .github/scripts/check-release-age.mjs in the `lockfiles` CI job.
+minimumReleaseAge: 10080

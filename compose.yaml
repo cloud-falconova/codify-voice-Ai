@@ -1,0 +1,122 @@
+# Local development and CI stack. All credentials below are local-only placeholders read from
+# .env (see .env.example); nothing here is used in production.
+name: codify
+
+x-python-env: &python-env
+  CODIFY_ENV: ${CODIFY_ENV:-development}
+  CODIFY_DATABASE_URL: postgresql+psycopg://codify_app:${CODIFY_APP_PASSWORD:?set in .env}@postgres:5432/codify
+  CODIFY_REDIS_URL: redis://redis:6379/0
+  CODIFY_LIVEKIT_URL: http://livekit:7880
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set in .env}
+      CODIFY_OWNER_PASSWORD: ${CODIFY_OWNER_PASSWORD:?set in .env}
+      CODIFY_APP_PASSWORD: ${CODIFY_APP_PASSWORD:?set in .env}
+      CODIFY_OPS_PASSWORD: ${CODIFY_OPS_PASSWORD:?set in .env}
+    volumes:
+      - ./deploy/postgres/bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d codify"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    ports: ["127.0.0.1:5432:5432"]
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    ports: ["127.0.0.1:6379:6379"]
+
+  livekit:
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    command: ["--dev", "--bind", "0.0.0.0"]
+    ports: ["127.0.0.1:7880:7880"]
+
+  mailpit:
+    image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    ports: ["127.0.0.1:8025:8025"]
+
+  migrate:
+    build: { context: ., dockerfile: deploy/docker/python.Dockerfile, args: { PACKAGE: codify-api } }
+    image: codify/python-api:dev
+    environment:
+      CODIFY_MIGRATIONS_DATABASE_URL: postgresql+psycopg://codify_owner:${CODIFY_OWNER_PASSWORD}@postgres:5432/codify
+    command: ["alembic", "upgrade", "head"]
+    depends_on: { postgres: { condition: service_healthy } }
+    restart: "no"
+
+  api:
+    image: codify/python-api:dev
+    pull_policy: never  # built locally by the sibling service
+    environment: *python-env
+    command: ["uvicorn", "codify_api.main:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3).status == 200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ports: ["127.0.0.1:8000:8000"]
+
+  worker:
+    build: { context: ., dockerfile: deploy/docker/python.Dockerfile, args: { PACKAGE: codify-worker } }
+    image: codify/python-worker:dev
+    environment: *python-env
+    command: ["celery", "-A", "codify_worker.app", "worker", "-Q", "dispatch,delivery,ingest,maintenance", "-c", "2", "-l", "INFO"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A codify_worker.app inspect ping -d celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 10s
+      timeout: 15s
+      retries: 12
+
+  beat:
+    image: codify/python-worker:dev
+    pull_policy: never  # built locally by the sibling service
+    environment: *python-env
+    command: ["celery", "-A", "codify_worker.app", "beat", "-l", "INFO", "--schedule", "/tmp/celerybeat-schedule"]
+    depends_on:
+      worker: { condition: service_healthy }
+
+  media:
+    build: { context: ., dockerfile: deploy/docker/python.Dockerfile, args: { PACKAGE: codify-media } }
+    image: codify/python-media:dev
+    environment:
+      CODIFY_LIVEKIT_URL: http://livekit:7880
+    command: ["python", "-m", "codify_media.main"]
+    depends_on: [livekit]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/readyz', timeout=3).status == 200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  web:
+    build: { context: ., dockerfile: deploy/docker/web.Dockerfile }
+    image: codify/web:dev
+    environment:
+      CODIFY_API_URL: http://api:8000
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ports: ["127.0.0.1:3000:3000"]
+
+volumes:
+  pgdata:

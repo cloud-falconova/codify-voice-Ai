@@ -1,0 +1,12 @@
+[project]
+name = "codify-worker"
+version = "0.2.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["codify-core", "celery[redis]>=5.7,<5.8"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/codify_worker"]

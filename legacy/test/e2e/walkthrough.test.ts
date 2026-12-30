@@ -22,7 +22,7 @@ try {
 }
 const skip = !pw ? 'playwright-core not installed' : false;
 
-const SHOTS = new URL('../../docs/screenshots/', import.meta.url).pathname;
+const SHOTS = new URL('../../../docs/screenshots/', import.meta.url).pathname;
 mkdirSync(SHOTS, { recursive: true });
 const { ctx } = testCtx();
 let base = '';

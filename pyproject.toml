@@ -1,0 +1,91 @@
+[project]
+name = "codify-voice"
+version = "0.2.0"
+requires-python = ">=3.12,<3.13"
+description = "Codify Voice workspace root (not a distributable package)"
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/core", "services/api", "services/worker", "services/media"]
+
+[tool.uv.sources]
+codify-core = { workspace = true }
+codify-api = { workspace = true }
+codify-worker = { workspace = true }
+codify-media = { workspace = true }
+
+[dependency-groups]
+dev = [
+  "codify-core",
+  "codify-api",
+  "codify-worker",
+  "codify-media",
+  "ruff>=0.17,<0.18",
+  "mypy>=2.5,<3",
+  "pytest>=9.2,<10",
+  "pytest-cov>=7.1,<8",
+  "import-linter>=2.18,<3",
+  "celery-types>=0.26",
+  "pip-audit>=2.10,<3",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["packages/core/src", "services/api/src", "services/worker/src", "services/media/src", "tests/python", "migrations"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "N", "SIM", "RUF", "PT", "C4", "DTZ", "ASYNC", "BLE", "T20", "PL"]
+ignore = ["PLR0913", "PLR2004", "S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108", "S311", "S603", "S607", "S608", "PLR0915", "PLC0415", "PT012", "PT018", "E501"]
+"migrations/**" = ["S608"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "packages/core/src:services/api/src:services/worker/src:services/media/src"
+explicit_package_bases = true
+files = ["packages/core/src", "services/api/src", "services/worker/src", "services/media/src", "tests/python"]
+
+[[tool.mypy.overrides]]
+module = ["kombu.*", "redis.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+addopts = "-ra --strict-markers --strict-config"
+markers = [
+  "db: needs PostgreSQL (CODIFY_TEST_DATABASE_URL)",
+  "redis: needs Redis (CODIFY_REDIS_URL)",
+  "worker: starts a real Celery worker process",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["codify_core", "codify_api", "codify_worker", "codify_media"]
+
+[tool.importlinter]
+root_packages = ["codify_core", "codify_api", "codify_worker", "codify_media"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Core never imports service packages"
+type = "forbidden"
+source_modules = ["codify_core"]
+forbidden_modules = ["codify_api", "codify_worker", "codify_media"]
+
+[[tool.importlinter.contracts]]
+name = "Services are independent of each other"
+type = "independence"
+modules = ["codify_api", "codify_worker", "codify_media"]
+
+[[tool.importlinter.contracts]]
+name = "Media never touches the database layer"
+type = "forbidden"
+source_modules = ["codify_media"]
+forbidden_modules = ["codify_core.db", "codify_core.outbox", "sqlalchemy", "psycopg"]
