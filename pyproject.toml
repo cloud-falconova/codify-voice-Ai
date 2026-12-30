@@ -71,6 +71,7 @@ source = ["codify_core", "codify_api", "codify_worker", "codify_media"]
 
 [tool.importlinter]
 root_packages = ["codify_core", "codify_api", "codify_worker", "codify_media"]
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Core never imports service packages"

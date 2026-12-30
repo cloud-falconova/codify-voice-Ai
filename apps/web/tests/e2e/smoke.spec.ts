@@ -15,7 +15,7 @@ test('home renders with strict CSP, honest status and no accessibility violation
   expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+'/);
   expect(csp).not.toContain('unsafe-inline');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.getByText('Simulated')).toBeVisible();
+  await expect(page.getByText('Simulated', { exact: true })).toBeVisible();
   const axe = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
     .analyze();
