@@ -1,11 +1,15 @@
+import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { createWorkspaceAction } from '@/server/actions/auth';
-import { csrfFor, loadMe, requireSession } from '@/server/auth';
+import type { Schemas } from '@/server/api';
+import { authed, csrfFor, loadMe, requireSession } from '@/server/auth';
 import { INVITE_COOKIE } from '@/server/session';
+import { Dashboard } from '@/ui/dashboard/Dashboard';
 import { ActionForm, Field } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Overview' };
 
 const NOTICES: Record<string, string> = {
   workspace_created: 'Workspace created.',
@@ -18,12 +22,14 @@ export default async function Overview({
 }: {
   searchParams: Promise<{ notice?: string }>;
 }) {
-  const { notice } = await searchParams;
   const session = await requireSession();
-  const me = await loadMe(session);
-  const pendingInvite = Boolean((await cookies()).get(INVITE_COOKIE)?.value);
+  const [{ notice }, me, jar] = await Promise.all([searchParams, loadMe(session), cookies()]);
+  const pendingInvite = Boolean(jar.get(INVITE_COOKIE)?.value);
   const message = notice ? NOTICES[notice] : undefined;
-  const mfa = Boolean(me.user.mfa_enabled);
+  const csrf = csrfFor(session);
+  const dashboard = me.workspace
+    ? await authed<Schemas['DashboardOut']>('GET', '/v1/workspace/dashboard', session)
+    : null;
   return (
     <>
       {message ? (
@@ -36,60 +42,41 @@ export default async function Overview({
           You have a pending invitation. <Link href="/invite">Review it</Link>.
         </p>
       ) : null}
-      {me.workspace ? (
-        <>
-          <h1>{me.workspace.name}</h1>
-          <p className="lead">
-            Welcome, {me.user.name as string}. Calls in this workspace are simulated until live
-            calling is verified.
-          </p>
-          <section className="card" aria-labelledby="setup-h">
-            <h2 id="setup-h">Get set up</h2>
-            <ul className="checks">
-              <li>
-                <span>
-                  Turn on two-step verification
-                  <br />
-                  <span className="muted">Protects your account if your password leaks.</span>
-                </span>
-                {mfa ? (
-                  <span className="badge badge-ok">Done</span>
-                ) : (
-                  <Link href="/app/security">Set up</Link>
-                )}
-              </li>
-              <li>
-                <span>
-                  Invite your team
-                  <br />
-                  <span className="muted">Owners, admins, operators and viewers.</span>
-                </span>
-                <Link href="/app/members">Invite</Link>
-              </li>
-              <li>
-                <span>
-                  Connect your systems
-                  <br />
-                  <span className="muted">Scoped API keys for your CRM or backend.</span>
-                </span>
-                <Link href="/app/developers">Create a key</Link>
-              </li>
-            </ul>
-          </section>
-        </>
+      {dashboard?.ok ? (
+        <Dashboard
+          key={me.workspace?.id}
+          widgets={dashboard.data.widgets}
+          layout={dashboard.data.layout}
+          generatedAt={dashboard.data.generated_at}
+          csrf={csrf}
+          workspaceName={me.workspace?.name ?? ''}
+        />
+      ) : dashboard ? (
+        <section className="state" role="alert">
+          <h1>Overview</h1>
+          <p className="alert alert-danger">{dashboard.error.message}</p>
+          <Link className="btn btn-secondary" href="/app">
+            Try again
+          </Link>
+        </section>
       ) : (
-        <>
+        <section className="state">
           <h1>Create a workspace</h1>
           <p className="lead">You are not a member of any workspace yet.</p>
-        </>
+        </section>
       )}
       <section className="card" aria-labelledby="new-ws-h">
         <h2 id="new-ws-h">New workspace</h2>
+        <p className="muted">
+          A separate space with its own members, keys and data. You can switch between workspaces at
+          the top of the page.
+        </p>
         <ActionForm
           action={createWorkspaceAction}
-          csrf={csrfFor(session)}
+          csrf={csrf}
           submit="Create workspace"
           label="Create workspace"
+          className="stack-form"
         >
           <Field name="name" label="Workspace name" maxLength={120} autoComplete="organization" />
         </ActionForm>

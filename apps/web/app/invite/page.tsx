@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { acceptInvitationAction } from '@/server/actions/auth';
@@ -7,6 +8,7 @@ import { AuthShell } from '@/ui/AuthShell';
 import { ActionForm } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Invitation' };
 
 export default async function InvitePage() {
   const hasInvite = Boolean((await cookies()).get(INVITE_COOKIE)?.value);

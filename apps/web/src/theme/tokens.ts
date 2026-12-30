@@ -54,6 +54,23 @@ export const tokens = {
 
 export type TokenName = keyof typeof tokens;
 
+/**
+ * Non-colour design tokens. CSS custom properties in app/globals.css mirror these names; the
+ * unit test asserts they stay in sync.
+ */
+export const space = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 24, 6: 32, 7: 48, 8: 64 } as const;
+export const radius = { sm: 8, md: 12, lg: 16, pill: 999 } as const;
+/** Type scale (px): 14 small, 16 body, 20/24 section titles, 32 page heading, 40 display. */
+export const typeScale = { sm: 14, body: 16, lg: 20, xl: 24, h1: 32, display: 40 } as const;
+export const motion = {
+  fast: 120,
+  base: 180,
+  slow: 260,
+  easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+} as const;
+/** Breakpoints the layouts are designed and tested at (px). */
+export const breakpoints = [360, 390, 768, 1024, 1280, 1440] as const;
+
 /** Pairs that carry ordinary text (4.5:1) or non-text indicators / large text (3:1). */
 export const contrastPairs: Array<{
   fg: TokenName;

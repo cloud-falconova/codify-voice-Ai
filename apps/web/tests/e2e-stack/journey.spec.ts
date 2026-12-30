@@ -13,7 +13,7 @@ test('owner journey: signup, MFA, invite a teammate, API key, password reset', a
   await accessible(page);
   await signIn(page, owner, PASSWORD);
   await expect(page).toHaveURL(/\/app$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Hyderabad Clinics' })).toBeVisible();
+  await expect(page.locator('.workspace-name')).toHaveText('Hyderabad Clinics');
   await accessible(page);
 
   // Session cookie is sealed and HttpOnly; no bearer token reaches the page.
@@ -24,7 +24,7 @@ test('owner journey: signup, MFA, invite a teammate, API key, password reset', a
   expect(await page.content()).not.toContain('crt_');
 
   // Turn on two-step verification.
-  await page.getByRole('link', { name: 'Security' }).click();
+  await page.getByRole('link', { name: 'Security', exact: true }).click();
   await page.getByRole('button', { name: 'Start setup' }).click();
   const secret = (await page.getByTestId('reveal-secret').textContent())?.trim() ?? '';
   expect(secret).toMatch(/^[A-Z2-7]{32}$/);
@@ -46,7 +46,7 @@ test('owner journey: signup, MFA, invite a teammate, API key, password reset', a
 
   // Invite a teammate as operator.
   const mate = uniqueEmail('mate');
-  await page.getByRole('link', { name: 'Members' }).click();
+  await page.getByRole('link', { name: 'Members', exact: true }).click();
   await page.getByLabel('Email').fill(mate);
   await page.getByLabel('Role', { exact: true }).selectOption('operator');
   await page.getByRole('button', { name: 'Send invitation' }).click();
@@ -64,14 +64,12 @@ test('owner journey: signup, MFA, invite a teammate, API key, password reset', a
   await expect(matePage).toHaveURL(/\/invite$/);
   await matePage.getByRole('button', { name: 'Accept invitation' }).click();
   await expect(matePage).toHaveURL(/\/app\?notice=joined$/);
-  await expect(
-    matePage.getByRole('heading', { level: 1, name: 'Hyderabad Clinics' }),
-  ).toBeVisible();
-  await matePage.getByRole('link', { name: 'Developers' }).click();
+  await expect(matePage.locator('.workspace-name')).toHaveText('Hyderabad Clinics');
+  await matePage.getByRole('link', { name: 'Developers', exact: true }).click();
   await expect(matePage.getByText('Only owners and admins can manage API keys.')).toBeVisible();
 
   // The owner creates an API key; it works against the API and is shown once.
-  await page.getByRole('link', { name: 'Developers' }).click();
+  await page.getByRole('link', { name: 'Developers', exact: true }).click();
   await page.getByLabel('Key name').fill('CRM sync');
   await page.getByRole('button', { name: 'Create key' }).click();
   const token = (await page.getByTestId('reveal-token').textContent())?.trim() ?? '';

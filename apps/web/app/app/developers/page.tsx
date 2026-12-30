@@ -1,3 +1,5 @@
+import { formatDate } from '@/lib/format';
+import type { Metadata } from 'next';
 import {
   createApiKeyAction,
   revokeApiKeyAction,
@@ -5,9 +7,11 @@ import {
 } from '@/server/actions/workspace';
 import type { Schemas } from '@/server/api';
 import { authed, csrfFor, loadMe, requireSession } from '@/server/auth';
+import { PageHeader } from '@/ui/PageHeader';
 import { ActionForm, Checkbox, Field, Reveal, Select } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Developers' };
 
 const SCOPES = [
   { value: 'read', label: 'Read agents, calls, leads, metrics and balance (always included)' },
@@ -23,7 +27,11 @@ export default async function DevelopersPage() {
   if (role !== 'owner' && role !== 'admin') {
     return (
       <>
-        <h1>Developers</h1>
+        <PageHeader
+          title="Developers"
+          description="API keys for connecting your CRM, backend or scripts. Every key is scoped and logged."
+          crumbs={[{ href: '/app', label: 'Workspace' }, { label: 'Developers' }]}
+        />
         <p className="muted">Only owners and admins can manage API keys.</p>
       </>
     );
@@ -31,7 +39,11 @@ export default async function DevelopersPage() {
   const keys = await authed<Schemas['ApiKeyOut'][]>('GET', '/v1/workspace/api-keys', session);
   return (
     <>
-      <h1>Developers</h1>
+      <PageHeader
+        title="Developers"
+        description="API keys for connecting your CRM, backend or scripts. Every key is scoped and logged."
+        crumbs={[{ href: '/app', label: 'Workspace' }, { label: 'Developers' }]}
+      />
       <section className="card" aria-labelledby="new-key-h">
         <h2 id="new-key-h">Create an API key</h2>
         <ActionForm action={createApiKeyAction} csrf={csrf} submit="Create key" label="Create key">
@@ -84,9 +96,7 @@ export default async function DevelopersPage() {
                   <br />
                   <span className="muted">
                     {k.scopes.join(', ')} ·{' '}
-                    {k.revoked_at
-                      ? 'Revoked'
-                      : `Expires ${new Date(k.expires_at).toLocaleDateString('en-IN')}`}
+                    {k.revoked_at ? 'Revoked' : `Expires ${formatDate(k.expires_at)}`}
                   </span>
                 </span>
                 {k.revoked_at ? null : (

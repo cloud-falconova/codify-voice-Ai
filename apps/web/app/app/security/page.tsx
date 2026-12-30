@@ -1,3 +1,5 @@
+import { formatDateTime } from '@/lib/format';
+import type { Metadata } from 'next';
 import { logoutEverywhereAction } from '@/server/actions/auth';
 import {
   activateMfaAction,
@@ -8,9 +10,11 @@ import {
 } from '@/server/actions/workspace';
 import type { Schemas } from '@/server/api';
 import { authed, csrfFor, loadMe, requireSession } from '@/server/auth';
+import { PageHeader } from '@/ui/PageHeader';
 import { ActionForm, Field, Reveal } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Security' };
 
 export default async function SecurityPage() {
   const session = await requireSession();
@@ -20,7 +24,11 @@ export default async function SecurityPage() {
   const mfa = Boolean(me.user.mfa_enabled);
   return (
     <>
-      <h1>Security</h1>
+      <PageHeader
+        title="Security"
+        description="Protect your account and see where you are signed in."
+        crumbs={[{ href: '/app', label: 'Workspace' }, { label: 'Security' }]}
+      />
       <section className="card" aria-labelledby="mfa-h">
         <h2 id="mfa-h">Two-step verification</h2>
         {mfa ? (
@@ -115,7 +123,7 @@ export default async function SecurityPage() {
                   {s.current ? <span className="badge badge-ok">This device</span> : null}
                   <br />
                   <span className="muted">
-                    Last active {new Date(s.last_used_at).toLocaleString('en-IN')} ·{' '}
+                    Last active {formatDateTime(s.last_used_at)} ·{' '}
                     {s.auth_level === 'mfa' ? 'two-step verified' : 'password'}
                   </span>
                 </span>

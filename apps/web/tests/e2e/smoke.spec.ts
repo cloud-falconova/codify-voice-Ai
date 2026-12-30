@@ -63,6 +63,48 @@ test('one-time link tokens are moved out of the URL', async ({ page }) => {
   expect(res.headers()['set-cookie'] ?? '').toMatch(/cv_reset=placeholder; .*HttpOnly/i);
 });
 
+test('unknown routes show the shared not-found page with a 404 status', async ({ page }) => {
+  const res = await page.goto('/definitely-not-a-page');
+  expect(res?.status()).toBe(404);
+  await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
+  await expect(page.getByText('© ')).toBeVisible();
+  await noViolations(page);
+});
+
+test('sign-in works with the keyboard alone and keeps focus visible', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName === 'webkit',
+    'WebKit only tabs to links with the "Press Tab to highlight each item" OS setting',
+  );
+  await page.goto('/login');
+  await page.keyboard.press('Tab'); // skip link
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+  const email = page.getByLabel('Work email');
+  await email.focus();
+  await page.keyboard.type('nobody@example.test');
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('Password')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeFocused();
+  const outline = await page
+    .getByRole('button', { name: 'Sign in' })
+    .evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(outline).not.toBe('none');
+});
+
+test('footer carries the approved copyright and credit', async ({ page }) => {
+  await page.goto('/login');
+  const year = new Intl.DateTimeFormat('en-IN', {
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  }).format(new Date());
+  await expect(page.getByText(`© ${year} Falconova. All rights reserved.`)).toBeVisible();
+  await expect(page.getByText('Developed by Jagadeesh Kakarla.')).toBeVisible();
+});
+
 test('health endpoint', async ({ request }) => {
   const r = await request.get('/healthz');
   expect(r.ok()).toBe(true);

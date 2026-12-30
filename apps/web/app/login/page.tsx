@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { loginAction } from '@/server/actions/auth';
@@ -6,6 +7,7 @@ import { AuthShell, Notice } from '@/ui/AuthShell';
 import { ActionForm, Field } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Sign in' };
 
 export default async function LoginPage({
   searchParams,
@@ -24,7 +26,7 @@ export default async function LoginPage({
       }
     >
       <Notice code={notice} />
-      <ActionForm action={loginAction} submit="Sign in" label="Sign in">
+      <ActionForm className="stack-form" action={loginAction} submit="Sign in" label="Sign in">
         <Field
           name="email"
           label="Work email"

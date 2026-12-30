@@ -1,9 +1,11 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { forgotPasswordAction } from '@/server/actions/auth';
 import { AuthShell } from '@/ui/AuthShell';
 import { ActionForm, Field } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Reset your password' };
 
 export default async function ForgotPage({
   searchParams,
@@ -22,7 +24,12 @@ export default async function ForgotPage({
           If an account uses that email, we&apos;ve sent a reset link. It expires in 30 minutes.
         </p>
       ) : null}
-      <ActionForm action={forgotPasswordAction} submit="Send reset link" label="Send reset link">
+      <ActionForm
+        className="stack-form"
+        action={forgotPasswordAction}
+        submit="Send reset link"
+        label="Send reset link"
+      >
         <Field
           name="email"
           label="Work email"

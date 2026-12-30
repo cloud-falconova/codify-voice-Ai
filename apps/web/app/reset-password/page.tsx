@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { resetPasswordAction } from '@/server/actions/auth';
@@ -6,13 +7,19 @@ import { AuthShell } from '@/ui/AuthShell';
 import { ActionForm, Field } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Choose a new password' };
 
 export default async function ResetPage() {
   const hasToken = Boolean((await cookies()).get(RESET_COOKIE)?.value);
   return (
     <AuthShell title="Choose a new password" footer={<Link href="/login">Back to sign in</Link>}>
       {hasToken ? (
-        <ActionForm action={resetPasswordAction} submit="Change password" label="Change password">
+        <ActionForm
+          className="stack-form"
+          action={resetPasswordAction}
+          submit="Change password"
+          label="Change password"
+        >
           <Field
             name="password"
             label="New password"

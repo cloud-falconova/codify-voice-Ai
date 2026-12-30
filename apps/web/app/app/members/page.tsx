@@ -1,3 +1,5 @@
+import { formatDate } from '@/lib/format';
+import type { Metadata } from 'next';
 import {
   changeRoleAction,
   inviteAction,
@@ -6,9 +8,11 @@ import {
 } from '@/server/actions/workspace';
 import type { Schemas } from '@/server/api';
 import { authed, csrfFor, loadMe, requireSession } from '@/server/auth';
+import { PageHeader } from '@/ui/PageHeader';
 import { ActionForm, Field, Select } from '@/ui/forms';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Members' };
 
 const ROLES = [
   { value: 'viewer', label: 'Viewer: read only' },
@@ -27,57 +31,73 @@ export default async function MembersPage() {
     : null;
   return (
     <>
-      <h1>Members</h1>
+      <PageHeader
+        title="Members"
+        description="Who can work in this workspace, and what they can do."
+        crumbs={[{ href: '/app', label: 'Workspace' }, { label: 'Members' }]}
+      />
       <section className="card" aria-labelledby="members-h">
         <h2 id="members-h">People in this workspace</h2>
         {members.ok ? (
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Email</th>
-                <th scope="col">Role</th>
-                {owner ? <th scope="col">Actions</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {members.data.map((m) => (
-                <tr key={m.user_id}>
-                  <td>{m.name}</td>
-                  <td>{m.email}</td>
-                  <td>{m.role}</td>
-                  {owner ? (
-                    <td className="actions">
-                      <ActionForm
-                        action={changeRoleAction}
-                        csrf={csrf}
-                        submit="Change role"
-                        className="inline"
-                        label={`Change role for ${m.name}`}
-                        hidden={{ user_id: m.user_id }}
-                      >
-                        <Select
-                          name="role"
-                          label={`Role for ${m.name}`}
-                          defaultValue={m.role}
-                          options={[{ value: 'owner', label: 'Owner' }, ...ROLES]}
-                        />
-                      </ActionForm>
-                      <ActionForm
-                        action={removeMemberAction}
-                        csrf={csrf}
-                        submit="Remove"
-                        danger
-                        className="inline"
-                        label={`Remove ${m.name}`}
-                        hidden={{ user_id: m.user_id }}
-                      />
-                    </td>
-                  ) : null}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Role</th>
+                  {owner ? <th scope="col">Two-step</th> : null}
+                  {owner ? <th scope="col">Actions</th> : null}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {members.data.map((m) => (
+                  <tr key={m.user_id}>
+                    <td>{m.name}</td>
+                    <td>{m.email}</td>
+                    <td>{m.role}</td>
+                    {owner ? (
+                      <td>
+                        {m.mfa_enabled ? (
+                          <span className="badge badge-ok">On</span>
+                        ) : (
+                          <span className="badge badge-warn">Off</span>
+                        )}
+                      </td>
+                    ) : null}
+                    {owner ? (
+                      <td className="actions">
+                        <ActionForm
+                          action={changeRoleAction}
+                          csrf={csrf}
+                          submit="Change role"
+                          className="inline"
+                          label={`Change role for ${m.name}`}
+                          hidden={{ user_id: m.user_id }}
+                        >
+                          <Select
+                            name="role"
+                            label={`Role for ${m.name}`}
+                            defaultValue={m.role}
+                            options={[{ value: 'owner', label: 'Owner' }, ...ROLES]}
+                          />
+                        </ActionForm>
+                        <ActionForm
+                          action={removeMemberAction}
+                          csrf={csrf}
+                          submit="Remove"
+                          danger
+                          className="inline"
+                          label={`Remove ${m.name}`}
+                          hidden={{ user_id: m.user_id }}
+                        />
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <p className="alert alert-danger">{members.error.message}</p>
         )}
@@ -98,9 +118,7 @@ export default async function MembersPage() {
                     <span>
                       {i.email} · {i.role}
                       <br />
-                      <span className="muted">
-                        Expires {new Date(i.expires_at).toLocaleDateString('en-IN')}
-                      </span>
+                      <span className="muted">Expires {formatDate(i.expires_at)}</span>
                     </span>
                     <ActionForm
                       action={revokeInvitationAction}

@@ -1,0 +1,71 @@
+# UI acceptance matrix (route × component × interaction × state)
+
+Requirements: `.kiro/specs/codify-voice-production/requirements-v1.1.md` U1–U11. This matrix lists
+every route that exists, what is on it, which states apply, which API backs it, and which test proves
+it. Routes that later phases add are listed at the end with the phase that delivers them; they are not
+claimed here. Update this file in the same PR as any screen change.
+
+Legend for **States**: idle, focus, pressed, disabled, loading, refreshing, empty, zero, no data (—),
+validation, error, retry, offline, timeout, permission, unauthenticated, expired, saving, saved,
+failed save, dirty, conflict, confirmation, canceled, duplicate.
+
+Test files: `S` = `apps/web/tests/e2e/smoke.spec.ts` (Chromium desktop 1440, laptop 1280, tablet 768,
+Pixel 7, small 360, Firefox 1280, WebKit iPhone 13; no API), `J` = `tests/e2e-stack/journey.spec.ts`,
+`D` = `tests/e2e-stack/dashboard.spec.ts` (full compose stack), `P` = `tests/python/test_identity.py`
+(API against Postgres/Redis), `U` = `tests/unit/*.test.ts`.
+
+## Public and authentication
+
+| Route | Components | Interactions | States | API | Tests |
+|---|---|---|---|---|---|
+| `/` | Brand, status card, phases card, CTA links, footer | Sign in / Create account links | API ready / not configured / not ready; simulated badges | `GET /readyz` (server) | S: CSP nonce, axe, overflow, console errors |
+| `/login` | AuthShell (charcoal panel, form card), Field ×2, submit, notices, footer | Submit, keyboard-only sign-in, forgot link | idle, focus, pending (button text "Working…"), generic error, rate limited (429), expired / signed out / reset notices, already signed in → `/app` | `POST /v1/auth/login` | S: axe ×7 viewports, keyboard; J: success, wrong password; P: no enumeration, rate limit, 503 when Redis down |
+| `/login/verify` | Code or recovery-code field, method switch link | Verify, switch method | invalid code (field error), replay rejected, challenge expired → `/login?notice=expired`, rate limited | `POST /v1/auth/mfa/verify` | J; P: single use per step, recovery single use, challenge single use, rate limit |
+| `/signup` | Name, email, password (hint), workspace fields | Create account | validation per field (input preserved, password never echoed), duplicate email → same response | `POST /v1/auth/signup` | S, J; P: no enumeration, weak password |
+| `/forgot-password` | Email field | Send link | sent notice identical for known/unknown | `POST /v1/auth/password-reset/request` | S, J; P |
+| `/reset-password` | Password field | Change password | link handed off from URL to HttpOnly cookie (303), invalid/expired link, weak password keeps link valid | `POST /v1/auth/password-reset/confirm` | S: token handoff; J; P: single use, newest only, expiry, sessions revoked, MFA kept |
+| `/invite` | Accept card or sign-in/up choice | Accept | no/expired link, signed out, wrong email (403), accepted → `/app?notice=joined` | `POST /v1/invitations/accept` | J; P |
+| any unknown path | Not-found page, footer | Links to workspace/home | 404 status, same response for missing and forbidden | — | S |
+
+## Workspace shell (every `/app/*` route)
+
+| Component | Interactions | States | API | Tests |
+|---|---|---|---|---|
+| Rail (expanded: logo + labels; collapsed: mark + icons) | Collapse/expand button (`aria-expanded`), hover/focus tooltips when collapsed, active route indicator (orange bar + inset), keyboard focus ring on charcoal | expanded, collapsed, saving preference, save failed (status message), preference conflict retried once | `GET/PUT /v1/workspace/preferences/shell` (versioned) | D: persists across reload, tooltip; P: isolation per user and workspace, 409 on stale version, validation |
+| Mobile drawer (< 1024 px) | Open from menu button, Escape/close button, closes on any navigation | open, closed, focus returned to opener | — | D: Pixel 7 drawer navigation, axe |
+| Top bar | Search trigger (Ctrl/⌘ K, "/"), workspace switcher, user, sign out | — | `POST /v1/auth/switch`, `POST /v1/auth/logout` | J: sign out → `/login?notice=signed_out` |
+| Command search dialog | Type (debounced 200 ms), ↑/↓, Enter, Clear, Retry, Escape | hint (< 2 chars), loading, results grouped by type, no results, error with retry, timeout (8 s) → retry, expired session → sign-in | `GET /api/search` → `GET /v1/workspace/search` | D: finds API key, no-match, Enter navigates; P: tenant scoping, LIKE escaping, length bounds |
+| Breadcrumbs, document titles | Links | current page marked | — | D: titles |
+| Loading boundary (`app/app/loading.tsx`) | — | skeleton sized like the widget grid; shell stays | — | visual review |
+| Error boundary (`app/app/error.tsx`) | Try again, go to overview | error with reference digest | — | manual fault injection (planned automated) |
+| Footer | — | year in Asia/Kolkata | — | S: copy and year |
+
+## `/app` — Overview (dashboard command center)
+
+| Component | Interactions | States | API | Tests |
+|---|---|---|---|---|
+| Header | Refresh, Widgets menu (Add widgets, Edit layout; ↑/↓, Escape, Tab closes) | freshness time (IST), "may be out of date" after 5 min, offline notice, refreshing | `GET /v1/workspace/dashboard` | D |
+| Widget grid | Drill-down links, chart columns focusable and tappable with exact values | ok, zero (0), no data (—), unavailable (later phase, no data), forbidden (role), empty dashboard with Add | same | D: exact values change with real API traffic; P: values exact and authorized, viewers get `forbidden` without data |
+| Edit mode | Drag to reorder, Move earlier/later buttons, size menu (S/M/L), Hide, Add widgets, Reset to default, Cancel, Save | dirty, saving, saved, failed save (draft kept), conflict (load latest) | `PUT/DELETE /v1/workspace/dashboard/layout` (versioned) | D: hide, keyboard move, save, reload; P: 409, duplicates rejected, sanitised per role, reset |
+| Widget catalog dialog | Search, category chips (`aria-pressed`), Select/Selected, Add N | on dashboard, selectable, not for your role, arrives with phase N, no matches | same | D: search, add back, axe |
+| Unsaved-changes guard | Continue editing, Discard and leave, Save and leave; browser close shows the native prompt | only when dirty | — | D |
+| New workspace card | Create | validation, created notice | `POST /v1/me/workspaces` | P |
+
+Widget definitions (data source, permission, measurement, time range, denominator) live in
+`packages/core/src/codify_core/dashboard/catalog.py`; values in `metrics.py`.
+
+## `/app/members`, `/app/developers`, `/app/security`
+
+| Route | Components | Interactions | States | API | Tests |
+|---|---|---|---|---|---|
+| `/app/members` | Members table (two-step column for owners), invite form, pending invitations | Change role, remove, invite, revoke | read-only for non-owners, last-owner protection (409), already a member (409), duplicate submit (idempotency key) | `/v1/workspace/members*`, `/v1/workspace/invitations*` | J, P |
+| `/app/developers` | Create key form (scopes, consent attestation, expiry), key list | Create (token shown once), rotate (old secret dead at once), revoke | owners/admins only, calls scope needs attestation, replay hides token | `/v1/workspace/api-keys*` | J, D, P |
+| `/app/security` | Two-step setup (key reveal, activate, recovery codes), disable, regenerate, sessions list, sign out everywhere | Start setup, Turn on, Turn off, new codes, sign out a session | on/off, invalid code, rate limited, current device badge | `/v1/me/mfa/*`, `/v1/me/sessions*`, `/v1/auth/logout-all` | J, P |
+
+## Not yet built (claimed by later phases; no UI exists, no data is shown)
+
+Agents and builder, rehearsal, knowledge, actions, outcomes, voice (phase 3); inbound, instant,
+campaigns, contacts (phase 4); conversations, leads, performance, billing, webhooks, settings,
+support (phase 5); public marketing site (phase 5b); platform admin, finance, notifications,
+model routing, operations agent, integrations (phases 8–12). The dashboard catalog lists their
+widgets as "Arrives with …" only.
