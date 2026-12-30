@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { isTab, LIFECYCLE_LABEL, PURPOSE_LABEL } from '@/lib/agents';
+import { CONNECTION_LABEL, isTab, LIFECYCLE_LABEL, PURPOSE_LABEL } from '@/lib/agents';
 import {
   archiveAgentAction,
   cloneAgentAction,
@@ -64,7 +64,7 @@ export default async function AgentPage({
         ]}
       />
       <AgentBuilder
-        key={`${a.id}:${a.draft_revision}`}
+        key={a.id}
         agent={a}
         catalog={catalog.data}
         validation={validation.data}
@@ -84,7 +84,8 @@ export default async function AgentPage({
                 <h3>Calendar connection</h3>
                 <p className="muted">
                   {calendar.is_simulated ? 'Simulated calendar' : calendar.provider}:{' '}
-                  <strong>{calendar.status}</strong>. {calendar.status_reason}
+                  <strong>{CONNECTION_LABEL[calendar.status] ?? calendar.status}</strong>.{' '}
+                  {calendar.status_reason}
                 </p>
                 <ActionForm
                   action={setCalendarAction}

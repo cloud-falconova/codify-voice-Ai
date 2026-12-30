@@ -4,6 +4,8 @@ import { accessible, signIn, signUp, uniqueEmail } from './helpers';
 const PASSWORD = 'a long and memorable passphrase';
 
 const lastAgentReply = (page: Page) => page.locator('.bubble[data-speaker="agent"]').last();
+const navLink = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name, exact: true });
 const saveStatus = (page: Page) => page.locator('.save-status');
 
 async function say(page: Page, text: string) {
@@ -20,7 +22,7 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   await signIn(page, owner, PASSWORD);
 
   // List: empty state, then the three-step wizard.
-  await page.getByRole('link', { name: 'Agents', exact: true }).click();
+  await navLink(page, 'Agents').click();
   await expect(page).toHaveTitle('Agents · Codify Voice');
   await expect(page.getByText('No agents yet.')).toBeVisible();
   await accessible(page);
@@ -46,7 +48,10 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   await expect(saveStatus(page)).toContainText('Draft saved');
   await expect(page.getByRole('heading', { name: /^1 blocker/ })).toBeVisible();
   await page.getByRole('tab', { name: 'Identity & modes' }).click();
-  await page.getByRole('button', { name: /^Go to field\s*:?\s*locales\[1\]\.greeting$/ }).click();
+  await page
+    .getByRole('button', { name: /^Go to field\s+in Conversation & languages$/ })
+    .first()
+    .click();
   await expect(greeting).toBeFocused();
   await expect(page.getByRole('tab', { name: /Conversation & languages/ })).toHaveAttribute(
     'aria-selected',
@@ -68,7 +73,7 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   // Unsaved edits are guarded: leaving immediately asks first.
   await page.getByRole('tab', { name: 'Identity & modes' }).click();
   await page.getByLabel('Persona').fill('A calm front-desk assistant for Sunrise Clinic.');
-  await page.getByRole('link', { name: 'Members', exact: true }).click();
+  await navLink(page, 'Members').click();
   const guard = page.getByRole('dialog', { name: 'Save your changes?' });
   await expect(guard).toBeVisible();
   await guard.getByRole('button', { name: 'Save and leave' }).click();
@@ -134,11 +139,11 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   await expect(page.locator('.feed li').first()).toContainText('Rolled back to version 1');
 
   // The list and the overview show exact figures.
-  await page.getByRole('link', { name: 'Agents', exact: true }).click();
+  await navLink(page, 'Agents').click();
   const row = page.getByRole('row', { name: /Front desk/ });
   await expect(row).toContainText('Published');
   await expect(row).toContainText('v1');
-  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await navLink(page, 'Overview').click();
   await expect(
     page.locator('[data-widget="agents_published"] .kpi-value .visually-hidden'),
   ).toHaveText('1');

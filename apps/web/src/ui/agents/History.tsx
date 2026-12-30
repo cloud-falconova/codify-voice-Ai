@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { formatDateTime } from '@/lib/format';
 import { restoreAction, rollbackAction, rollbackPreviewAction } from '@/server/actions/agents';
 import type { Schemas } from '@/server/api';
@@ -11,6 +11,7 @@ import { Dialog } from '@/ui/Dialog';
 type Version = Schemas['VersionOut'];
 type Deployment = Schemas['DeploymentOut'];
 type RollbackPreview = Schemas['RollbackPreviewOut'] & { versionId: string };
+type Notice = { ok: boolean; text: string };
 
 function who(ref: string): string {
   return ref.startsWith('key:') ? 'API key' : 'Member';
@@ -33,15 +34,27 @@ export function History({
 }) {
   const router = useRouter();
   const [preview, setPreview] = useState<RollbackPreview | null>(null);
+  const [restoring, setRestoring] = useState<Version | null>(null);
+  const [comparing, setComparing] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+
+  // The button that opened a dialog may be gone after the change: put focus on the result.
+  const announce = (next: Notice) => {
+    setNotice(next);
+    window.setTimeout(() => noticeRef.current?.focus(), 0);
+  };
 
   const openRollback = async (v: Version) => {
+    if (comparing || busy) return;
     setNotice(null);
+    setComparing(v.id);
     const r = await rollbackPreviewAction(agentId, v.id, csrf);
+    setComparing(null);
     if (!r.ok) {
-      setNotice({ ok: false, text: r.message });
+      announce({ ok: false, text: r.message });
       return;
     }
     setReason('');
@@ -55,26 +68,29 @@ export function History({
     setBusy(false);
     setPreview(null);
     if (!r.ok) {
-      setNotice({ ok: false, text: r.message });
+      announce({ ok: false, text: r.message });
       return;
     }
-    setNotice({
+    announce({
       ok: true,
       text: `Version ${r.data.version_number} is live again. The draft is unchanged.`,
     });
     router.refresh();
   };
 
-  const restore = async (v: Version) => {
+  const restore = async () => {
+    const v = restoring;
+    if (!v) return;
+    setRestoring(null);
     setNotice(null);
     setBusy(true);
     const r = await restoreAction(agentId, v.id, csrf);
     setBusy(false);
     if (!r.ok) {
-      setNotice({ ok: false, text: r.message });
+      announce({ ok: false, text: r.message });
       return;
     }
-    setNotice({
+    announce({
       ok: true,
       text: `Version ${v.version_number} copied into the draft (revision ${r.data.revision}). Nothing was published.`,
     });
@@ -85,6 +101,8 @@ export function History({
     <div className="stack">
       {notice ? (
         <p
+          ref={noticeRef}
+          tabIndex={-1}
           role={notice.ok ? 'status' : 'alert'}
           className={notice.ok ? 'alert alert-ok' : 'alert alert-danger'}
         >
@@ -122,10 +140,11 @@ export function History({
                     <button
                       type="button"
                       className="btn btn-secondary btn-small"
-                      disabled={busy}
+                      aria-disabled={busy || comparing !== null}
+                      data-pending={comparing === v.id}
                       onClick={() => void openRollback(v)}
                     >
-                      Compare and roll back
+                      {comparing === v.id ? 'Comparing…' : 'Compare and roll back'}
                       <span className="visually-hidden"> to version {v.version_number}</span>
                     </button>
                   ) : null}
@@ -133,8 +152,8 @@ export function History({
                     <button
                       type="button"
                       className="btn btn-ghost btn-small"
-                      disabled={busy}
-                      onClick={() => void restore(v)}
+                      aria-disabled={busy}
+                      onClick={() => !busy && setRestoring(v)}
                     >
                       Restore to draft
                       <span className="visually-hidden"> from version {v.version_number}</span>
@@ -168,6 +187,28 @@ export function History({
           </ol>
         )}
       </section>
+      <Dialog
+        open={restoring !== null}
+        onClose={() => setRestoring(null)}
+        title={
+          restoring ? `Replace the draft with version ${restoring.version_number}?` : 'Restore'
+        }
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setRestoring(null)}>
+              Keep the current draft
+            </button>
+            <button type="button" className="btn" onClick={() => void restore()}>
+              Replace the draft
+            </button>
+          </>
+        }
+      >
+        <p>
+          The draft becomes a copy of this version. Facts and rules that are still unapproved in the
+          draft are kept; everything else in the draft is replaced. Nothing is published.
+        </p>
+      </Dialog>
       <Dialog
         open={preview !== null}
         onClose={() => setPreview(null)}

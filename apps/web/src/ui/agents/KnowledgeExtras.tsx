@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { formatDateTime } from '@/lib/format';
 import {
   applyTeachAction,
@@ -11,6 +11,7 @@ import {
   uploadDocumentAction,
 } from '@/server/actions/agents';
 import type { Schemas } from '@/server/api';
+import { Dialog } from '@/ui/Dialog';
 import { ActionForm } from '@/ui/forms';
 
 type Doc = Schemas['DocumentOut'];
@@ -36,6 +37,8 @@ export function Documents({
   canEdit: boolean;
 }) {
   const router = useRouter();
+  const [removing, setRemoving] = useState<Doc | null>(null);
+  const forms = useRef<Map<string, HTMLFormElement>>(new Map());
   const busy = documents.some((d) => d.status === 'uploaded' || d.status === 'indexing');
   useEffect(() => {
     if (!busy) return;
@@ -89,18 +92,34 @@ export function Documents({
                     csrf={csrf}
                     hidden={{ agent_id: agentId, document_id: d.id }}
                     submit="Re-index"
-                    label={`Re-index ${d.filename}`}
+                    srSubmit={d.filename}
                     className="inline"
                   />
-                  <ActionForm
-                    action={removeDocumentAction}
-                    csrf={csrf}
-                    hidden={{ agent_id: agentId, document_id: d.id }}
-                    submit="Remove"
-                    label={`Remove ${d.filename}`}
-                    className="inline"
-                    danger
-                  />
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-small"
+                    onClick={() => setRemoving(d)}
+                  >
+                    Remove<span className="visually-hidden"> {d.filename}</span>
+                  </button>
+                  <div
+                    hidden
+                    ref={(el) => {
+                      const form = el?.querySelector('form');
+                      if (form) forms.current.set(d.id, form);
+                      else forms.current.delete(d.id);
+                    }}
+                  >
+                    <ActionForm
+                      action={removeDocumentAction}
+                      csrf={csrf}
+                      hidden={{ agent_id: agentId, document_id: d.id }}
+                      submit="Remove"
+                      srSubmit={d.filename}
+                      className="inline"
+                      danger
+                    />
+                  </div>
                 </span>
               ) : null}
             </li>
@@ -112,6 +131,34 @@ export function Documents({
           Indexing… this list refreshes on its own.
         </p>
       ) : null}
+      <Dialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title={removing ? `Remove ${removing.filename}?` : 'Remove document'}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setRemoving(null)}>
+              Keep it
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() => {
+                const target = removing ? forms.current.get(removing.id) : undefined;
+                setRemoving(null);
+                target?.requestSubmit();
+              }}
+            >
+              Remove the document
+            </button>
+          </>
+        }
+      >
+        <p>
+          The stored file and its indexed passages are deleted. Future versions no longer use it;
+          versions already published keep their record of it but find no text.
+        </p>
+      </Dialog>
     </section>
   );
 }
@@ -120,56 +167,73 @@ export function Teach({
   agentId,
   csrf,
   beforeApply,
+  afterApply,
 }: {
   agentId: string;
   csrf: string;
   /** Saves pending edits first; returns false if that failed. */
   beforeApply: () => Promise<boolean>;
+  /** Loads the updated draft (with the new items) into the builder. */
+  afterApply: () => Promise<void>;
 }) {
-  const router = useRouter();
   const [value, setValue] = useState('');
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'reading' | 'adding' | null>(null);
   const textId = useId();
+  const notes = useRef<HTMLTextAreaElement>(null);
+  const suggestions = useRef<HTMLFieldSetElement>(null);
+  const short = value.trim().length < 6;
 
   const suggest = async () => {
-    setBusy(true);
+    if (busy || short) return;
+    setBusy('reading');
     setMessage(null);
     const r = await teachAction(agentId, value, csrf);
-    setBusy(false);
+    setBusy(null);
     if (!r.ok) {
       setMessage({ ok: false, text: r.fields?.text ?? r.message });
       return;
     }
+    const all = [...r.data.proposal.facts, ...r.data.proposal.rules];
     setProposal(r.data);
-    setPicked(new Set([...r.data.proposal.facts, ...r.data.proposal.rules].map((x) => x.id)));
+    setPicked(new Set(all.map((x) => x.id)));
+    setMessage({ ok: true, text: `${all.length} suggestion(s) ready for review below.` });
+    window.setTimeout(() => suggestions.current?.focus(), 0);
   };
 
   const apply = async () => {
-    if (!proposal) return;
-    setBusy(true);
+    if (!proposal || busy || picked.size === 0) return;
+    setBusy('adding');
     if (!(await beforeApply())) {
-      setBusy(false);
+      setBusy(null);
       setMessage({ ok: false, text: 'Save your other edits first, then add the suggestions.' });
       return;
     }
     const facts = proposal.proposal.facts.filter((f) => picked.has(f.id)).map((f) => f.id);
     const rules = proposal.proposal.rules.filter((x) => picked.has(x.id)).map((x) => x.id);
     const r = await applyTeachAction(agentId, proposal.id, facts, rules, csrf);
-    setBusy(false);
     if (!r.ok) {
+      setBusy(null);
       setMessage({ ok: false, text: r.message });
       return;
     }
+    await afterApply();
+    setBusy(null);
     setProposal(null);
     setValue('');
     setMessage({
       ok: true,
-      text: `${r.data.added} suggestion(s) added as drafts. Review and approve them above.`,
+      text: `${r.data.added} suggestion(s) added as drafts. Review and approve them in the lists above.`,
     });
-    router.refresh();
+    notes.current?.focus();
+  };
+
+  const discard = () => {
+    setProposal(null);
+    setMessage(null);
+    notes.current?.focus();
   };
 
   const toggle = (id: string, on: boolean) => {
@@ -188,11 +252,16 @@ export function Teach({
       </p>
       <div className="field">
         <label htmlFor={textId}>Notes</label>
+        <p id={`${textId}-hint`} className="hint">
+          At least one full sentence (6 characters or more).
+        </p>
         <textarea
           id={textId}
+          ref={notes}
           rows={4}
           maxLength={8000}
           value={value}
+          aria-describedby={`${textId}-hint`}
           onChange={(e) => setValue(e.target.value)}
         />
       </div>
@@ -200,21 +269,21 @@ export function Teach({
         type="button"
         className="btn btn-secondary"
         onClick={suggest}
-        disabled={busy || value.trim().length < 6}
-        aria-disabled={busy || value.trim().length < 6}
+        aria-disabled={busy !== null || short}
+        data-pending={busy === 'reading'}
       >
-        {busy && !proposal ? 'Reading…' : 'Suggest facts and rules'}
+        {busy === 'reading' ? 'Reading…' : 'Suggest facts and rules'}
       </button>
-      {message ? (
-        <p
-          role={message.ok ? 'status' : 'alert'}
-          className={message.ok ? 'alert alert-ok' : 'alert alert-danger'}
-        >
-          {message.text}
-        </p>
-      ) : null}
+      <p
+        role="status"
+        className={
+          message ? (message.ok ? 'alert alert-ok' : 'alert alert-danger') : 'visually-hidden'
+        }
+      >
+        {message?.text ?? ''}
+      </p>
       {proposal ? (
-        <fieldset className="item-card">
+        <fieldset className="item-card" ref={suggestions} tabIndex={-1}>
           <legend>Suggestions</legend>
           {proposal.proposal.facts.map((f) => (
             <div className="field-check" key={f.id}>
@@ -255,12 +324,12 @@ export function Teach({
               type="button"
               className="btn"
               onClick={apply}
-              disabled={busy || picked.size === 0}
-              aria-disabled={busy || picked.size === 0}
+              aria-disabled={busy !== null || picked.size === 0}
+              data-pending={busy === 'adding'}
             >
-              Add {picked.size} to the draft
+              {busy === 'adding' ? 'Adding…' : `Add ${picked.size} to the draft`}
             </button>
-            <button type="button" className="btn btn-ghost" onClick={() => setProposal(null)}>
+            <button type="button" className="btn btn-ghost" onClick={discard}>
               Discard suggestions
             </button>
           </div>

@@ -27,6 +27,9 @@ export function WizardChoices({
   const purposeError = state.fields?.purpose;
   const localeError = state.fields?.locales;
   const chosenPurpose = values.purpose ?? 'inbound_receptionist';
+  // After a failed submit the server echoes the chosen languages; otherwise start with the
+  // evaluated ones.
+  const chosen = values.locales ? new Set(values.locales.split(',')) : null;
   return (
     <>
       <fieldset
@@ -49,13 +52,12 @@ export function WizardChoices({
                 disabled={!enabled}
                 aria-describedby={`purpose-${p}-hint`}
               />
-              <label htmlFor={`purpose-${p}`}>
-                {PURPOSE_LABEL[p]}
+              <span className="stack-tight">
+                <label htmlFor={`purpose-${p}`}>{PURPOSE_LABEL[p]}</label>
                 <span id={`purpose-${p}-hint`} className="hint">
-                  {' '}
                   {PURPOSE_HINT[p]}
                 </span>
-              </label>
+              </span>
             </div>
           );
         })}
@@ -83,7 +85,7 @@ export function WizardChoices({
               type="checkbox"
               name="locales"
               value={l.code}
-              defaultChecked={l.supported}
+              defaultChecked={chosen ? chosen.has(l.code) : l.supported}
             />
             <label htmlFor={`wiz-locale-${l.code}`}>{l.label}</label>
           </div>

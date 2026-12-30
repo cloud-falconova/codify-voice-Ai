@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { LIFECYCLE_LABEL, PURPOSE_LABEL } from '@/lib/agents';
+import { LIFECYCLE_LABEL, LOCALE_NAME, PURPOSE_LABEL } from '@/lib/agents';
 import { formatDateTime } from '@/lib/format';
 import type { Schemas } from '@/server/api';
 import { authed, loadMe, requireSession } from '@/server/auth';
@@ -125,7 +125,7 @@ export default async function AgentsPage({
                       <br />
                       <span className="muted">{PURPOSE_LABEL[a.purpose]}</span>
                     </th>
-                    <td>
+                    <td data-label="Status">
                       <span className={`badge ${TONE[a.lifecycle]}`}>
                         {LIFECYCLE_LABEL[a.lifecycle]}
                       </span>
@@ -136,8 +136,8 @@ export default async function AgentsPage({
                         </>
                       ) : null}
                     </td>
-                    <td>{a.live_version ? `v${a.live_version}` : '—'}</td>
-                    <td>
+                    <td data-label="Live version">{a.live_version ? `v${a.live_version}` : '—'}</td>
+                    <td data-label="Draft checks">
                       {a.blockers ? (
                         <span className="badge badge-warn">
                           {a.blockers} blocker{a.blockers === 1 ? '' : 's'}
@@ -152,8 +152,10 @@ export default async function AgentsPage({
                         </span>
                       ) : null}
                     </td>
-                    <td>{a.languages.join(', ')}</td>
-                    <td>
+                    <td data-label="Languages">
+                      {a.languages.map((code) => LOCALE_NAME[code] ?? code).join(', ')}
+                    </td>
+                    <td data-label="Last edited">
                       <time dateTime={a.draft_updated_at} suppressHydrationWarning>
                         {formatDateTime(a.draft_updated_at)}
                       </time>

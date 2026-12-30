@@ -79,6 +79,20 @@ export async function saveDraftAction(
   return run(csrf, 'PUT', agentPath(agentId, '/draft'), payload);
 }
 
+export async function loadAgentAction(
+  agentId: string,
+  csrf: string,
+): Promise<Result<Schemas['AgentOut']>> {
+  return run(csrf, 'GET', agentPath(agentId));
+}
+
+export async function readinessAction(
+  agentId: string,
+  csrf: string,
+): Promise<Result<Schemas['ReadinessOut']>> {
+  return run(csrf, 'GET', agentPath(agentId, '/readiness'));
+}
+
 export async function validationAction(
   agentId: string,
   csrf: string,
@@ -163,14 +177,13 @@ export async function applyTeachAction(
   csrf: string,
 ): Promise<Result<Schemas['TeachAppliedOut']>> {
   const t = seg(teachId);
-  const r = await run<Schemas['TeachAppliedOut']>(
+  // No revalidation: the builder reloads the draft itself, keeping focus and other state.
+  return run<Schemas['TeachAppliedOut']>(
     csrf,
     'POST',
     t === null ? null : agentPath(agentId, `/teach/${t}/apply`),
     { facts: facts.slice(0, 100), rules: rules.slice(0, 100) },
   );
-  if (r.ok) revalidatePath('/app', 'layout');
-  return r;
 }
 
 // ---- rehearsals
@@ -251,10 +264,15 @@ export async function createAgentAction(_: FormState, form: FormData): Promise<F
   });
   if (!r.ok) {
     const state = failed(r, form);
+    const values = { ...state.values, locales: locales.join(',') };
     if (locales.length === 0) {
-      return { ...state, fields: { ...state.fields, locales: 'Pick at least one language.' } };
+      return {
+        ...state,
+        values,
+        fields: { ...state.fields, locales: 'Pick at least one language.' },
+      };
     }
-    return state;
+    return { ...state, values };
   }
   revalidatePath('/app', 'layout');
   redirect(`/app/agents/${r.data.id}`);

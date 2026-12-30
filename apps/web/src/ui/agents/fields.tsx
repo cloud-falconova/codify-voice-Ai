@@ -1,7 +1,10 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { fieldId, issuesFor, type Issue } from '@/lib/agents';
+
+/** Errors from a rejected save, keyed by draft path ("locales[0].greeting"). */
+export const FieldErrors = createContext<Record<string, string>>({});
 
 export type Path = readonly (string | number)[];
 export type Edit = (path: Path, value: unknown) => void;
@@ -42,16 +45,18 @@ interface Common {
   error?: string | undefined;
 }
 
-function useDescribed({ path, issues, hint, error }: Common) {
+function useDescribed({ path, issues, hint, error: own }: Common) {
   const key = pathKey(path);
   const id = fieldId(key);
+  const saved = useContext(FieldErrors);
+  const error = own ?? saved[key];
   const problems = issues.filter((i) => i.field === key);
   const invalid = Boolean(error) || problems.some((p) => p.severity === 'blocker');
   const describedBy =
     [hint ? `${id}-hint` : '', problems.length ? `${id}-problems` : '', error ? `${id}-err` : '']
       .filter(Boolean)
       .join(' ') || undefined;
-  return { id, problems, invalid, describedBy };
+  return { id, problems, invalid, describedBy, error };
 }
 
 function Frame({
@@ -96,9 +101,9 @@ export function TextInput(
     inputMode?: 'text' | 'numeric';
   },
 ) {
-  const { id, problems, invalid, describedBy } = useDescribed(props);
+  const { id, problems, invalid, describedBy, error } = useDescribed(props);
   return (
-    <Frame id={id} label={props.label} hint={props.hint} error={props.error} problems={problems}>
+    <Frame id={id} label={props.label} hint={props.hint} error={error} problems={problems}>
       <input
         id={id}
         value={props.value}
@@ -117,21 +122,49 @@ export function TextInput(
 export function NumberInput(
   props: Common & { value: number; onChange: (value: number) => void; min: number; max: number },
 ) {
-  const { id, problems, invalid, describedBy } = useDescribed(props);
+  const { id, problems, invalid, describedBy, error } = useDescribed(props);
+  // While focused, keep what the person typed; commit only whole numbers inside the range.
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? String(props.value);
+  const n = Number(shown);
+  const valid = shown.trim() !== '' && Number.isInteger(n) && n >= props.min && n <= props.max;
+  const rangeError = valid ? undefined : `Use a whole number from ${props.min} to ${props.max}.`;
   return (
-    <Frame id={id} label={props.label} hint={props.hint} error={props.error} problems={problems}>
+    <Frame
+      id={id}
+      label={props.label}
+      hint={props.hint}
+      error={error ?? rangeError}
+      problems={problems}
+    >
       <input
         id={id}
         type="number"
-        value={props.value}
+        inputMode="numeric"
+        value={shown}
         min={props.min}
         max={props.max}
+        step={1}
         disabled={props.disabled}
-        aria-invalid={invalid || undefined}
-        aria-describedby={describedBy}
+        aria-invalid={invalid || !valid || undefined}
+        aria-describedby={
+          [...new Set([...(describedBy ?? '').split(' '), valid ? '' : `${id}-err`])]
+            .filter(Boolean)
+            .join(' ') || undefined
+        }
+        onFocus={() => setText(String(props.value))}
+        onBlur={() => setText(null)}
         onChange={(e) => {
-          const n = Number(e.target.value);
-          if (Number.isFinite(n)) props.onChange(Math.round(n));
+          setText(e.target.value);
+          const next = Number(e.target.value);
+          if (
+            e.target.value.trim() !== '' &&
+            Number.isInteger(next) &&
+            next >= props.min &&
+            next <= props.max
+          ) {
+            props.onChange(next);
+          }
         }}
       />
     </Frame>
@@ -147,9 +180,9 @@ export function TextArea(
     lang?: string | undefined;
   },
 ) {
-  const { id, problems, invalid, describedBy } = useDescribed(props);
+  const { id, problems, invalid, describedBy, error } = useDescribed(props);
   return (
-    <Frame id={id} label={props.label} hint={props.hint} error={props.error} problems={problems}>
+    <Frame id={id} label={props.label} hint={props.hint} error={error} problems={problems}>
       <textarea
         id={id}
         value={props.value}
@@ -172,9 +205,9 @@ export function SelectInput<T extends string>(
     options: readonly { value: T; label: string }[];
   },
 ) {
-  const { id, problems, invalid, describedBy } = useDescribed(props);
+  const { id, problems, invalid, describedBy, error } = useDescribed(props);
   return (
-    <Frame id={id} label={props.label} hint={props.hint} error={props.error} problems={problems}>
+    <Frame id={id} label={props.label} hint={props.hint} error={error} problems={problems}>
       <select
         id={id}
         value={props.value}

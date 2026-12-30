@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CONNECTION_LABEL,
+  END_REASON,
+  LOCALE_NAME,
   TABS,
   apiFieldToPath,
   fieldId,
@@ -11,6 +14,7 @@ import {
   sameDraft,
   setIn,
   tabForField,
+  tabLabel,
   type Issue,
 } from '../../src/lib/agents';
 import { NAV, isActive } from '../../src/lib/nav';
@@ -95,6 +99,14 @@ describe('agent builder helpers', () => {
     expect(formatValue([])).toBe('(empty list)');
     expect(formatValue(5)).toBe('5');
     expect(newItemId()).toMatch(/^[0-9a-f]{8}$/);
+  });
+
+  it('names sections, connections, languages and end reasons in plain words', () => {
+    expect(tabLabel('settings')).toBe('Voice & settings');
+    expect(CONNECTION_LABEL.verified).toBe('connected');
+    expect(CONNECTION_LABEL.unconfigured).toBe('not set up');
+    expect(LOCALE_NAME['te-IN']).toBe('Telugu');
+    expect(END_REASON.caller_opt_out).toBe('the caller asked not to be called again');
   });
 
   it('adds Agents to the navigation with exactly one active item per route', () => {

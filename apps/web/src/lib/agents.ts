@@ -126,3 +126,32 @@ export function setIn<T>(root: T, path: readonly (string | number)[], value: unk
   const key = String(head);
   return { ...obj, [key]: setIn(obj[key], rest, value) } as T;
 }
+
+/** Connection states in plain words. */
+export const CONNECTION_LABEL: Record<string, string> = {
+  verified: 'connected',
+  unconfigured: 'not set up',
+  revoked: 'disconnected',
+  invalid: 'credentials rejected',
+  validating: 'being checked',
+};
+
+export const LOCALE_NAME: Record<string, string> = {
+  'te-IN': 'Telugu',
+  'en-IN': 'English (India)',
+  'hi-IN': 'Hindi',
+  'ta-IN': 'Tamil',
+  'kn-IN': 'Kannada',
+};
+
+/** Why a rehearsal ended, in plain words. */
+export const END_REASON: Record<string, string> = {
+  caller_opt_out: 'the caller asked not to be called again',
+  completed: 'the caller said goodbye',
+  silence_timeout: 'the caller stayed silent',
+  max_turns: 'the conversation reached its length limit',
+};
+
+export function tabLabel(id: TabId): string {
+  return TABS.find((t) => t.id === id)?.label ?? id;
+}

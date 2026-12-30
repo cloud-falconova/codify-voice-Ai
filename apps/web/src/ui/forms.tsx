@@ -27,6 +27,7 @@ export function ActionForm({
   danger,
   hidden,
   label,
+  srSubmit,
 }: {
   action: Action;
   children?: ReactNode;
@@ -36,6 +37,8 @@ export function ActionForm({
   danger?: boolean;
   hidden?: Record<string, string>;
   label?: string;
+  /** Extra words for screen readers on the submit button (for example, which item it acts on). */
+  srSubmit?: string;
 }) {
   const [state, formAction] = useActionState(action, initialState);
   const alertId = useId();
@@ -63,13 +66,21 @@ export function ActionForm({
           </p>
         ) : null}
         {children}
-        <Submit label={submit} danger={danger ?? false} />
+        <Submit label={submit} danger={danger ?? false} srLabel={srSubmit} />
       </form>
     </StateContext.Provider>
   );
 }
 
-function Submit({ label, danger }: { label: string; danger: boolean }) {
+function Submit({
+  label,
+  danger,
+  srLabel,
+}: {
+  label: string;
+  danger: boolean;
+  srLabel?: string | undefined;
+}) {
   const { pending } = useFormStatus();
   return (
     <button
@@ -80,6 +91,7 @@ function Submit({ label, danger }: { label: string; danger: boolean }) {
       data-pending={pending}
     >
       {pending ? 'Working…' : label}
+      {srLabel ? <span className="visually-hidden"> {srLabel}</span> : null}
     </button>
   );
 }

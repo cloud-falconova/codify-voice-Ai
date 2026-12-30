@@ -12,19 +12,22 @@ import {
   sameDraft,
   setIn,
   tabForField,
+  tabLabel,
   type Draft,
   type Issue,
   type TabId,
 } from '@/lib/agents';
 import { formatDateTime, formatInt } from '@/lib/format';
 import {
+  loadAgentAction,
   publishAction,
   publishPreviewAction,
+  readinessAction,
   saveDraftAction,
   validationAction,
 } from '@/server/actions/agents';
 import type { Schemas } from '@/server/api';
-import type { Edit, Path } from '@/ui/agents/fields';
+import { FieldErrors, type Edit, type Path } from '@/ui/agents/fields';
 import { Documents, Teach } from '@/ui/agents/KnowledgeExtras';
 import {
   ActionsPanel,
@@ -41,6 +44,8 @@ import { LeaveDialog, useLeaveGuard } from '@/ui/useLeaveGuard';
 
 type Agent = Schemas['AgentOut'];
 type Preview = Schemas['PublishPreviewOut'];
+type Readiness = Schemas['ReadinessOut'];
+type Summary = Pick<Agent, 'active_version' | 'has_unpublished_changes' | 'lifecycle'>;
 type Status =
   | { kind: 'saved'; at: string }
   | { kind: 'unsaved' }
@@ -52,11 +57,17 @@ type Status =
 
 const AUTOSAVE_MS = 1200;
 
+const summaryOf = (a: Agent): Summary => ({
+  active_version: a.active_version,
+  has_unpublished_changes: a.has_unpublished_changes,
+  lifecycle: a.lifecycle,
+});
+
 export function AgentBuilder({
   agent,
   catalog,
   validation,
-  readiness,
+  readiness: initialReadiness,
   documents,
   csrf,
   canEdit,
@@ -66,7 +77,7 @@ export function AgentBuilder({
   agent: Agent;
   catalog: Schemas['AgentCatalogOut'];
   validation: Schemas['ValidationOut'];
-  readiness: Schemas['ReadinessOut'];
+  readiness: Readiness;
   documents: Schemas['DocumentOut'][];
   csrf: string;
   canEdit: boolean;
@@ -75,7 +86,8 @@ export function AgentBuilder({
 }) {
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
-  const editable = canEdit && agent.lifecycle !== 'archived';
+  const [summary, setSummary] = useState<Summary>(summaryOf(agent));
+  const editable = canEdit && summary.lifecycle !== 'archived';
   const [tab, setTab] = useState<TabId>(initialTab);
   const [draft, setDraft] = useState<Draft>(agent.draft);
   const [name, setName] = useState(agent.name);
@@ -83,9 +95,12 @@ export function AgentBuilder({
   const [status, setStatus] = useState<Status>({ kind: 'saved', at: agent.draft_updated_at });
   const [issues, setIssues] = useState<Issue[]>(validation.issues);
   const [connectors, setConnectors] = useState(validation.connectors);
+  const [readiness, setReadiness] = useState<Readiness>(initialReadiness);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [confirmReload, setConfirmReload] = useState(false);
   const [note, setNote] = useState('');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const latest = useRef({ draft: agent.draft, name: agent.name, revision: agent.draft_revision });
@@ -94,6 +109,34 @@ export function AgentBuilder({
   const inflight = useRef<Promise<boolean> | null>(null);
   const dirty = !sameDraft(draft, saved.draft) || name !== saved.name;
   const { pending, cancel, proceed } = useLeaveGuard(dirty, root);
+
+  /** Take the server's draft as the new starting point (local edits are replaced). */
+  function adopt(next: Agent) {
+    window.clearTimeout(timer.current);
+    latest.current = { draft: next.draft, name: next.name, revision: next.draft_revision };
+    savedRef.current = { draft: next.draft, name: next.name };
+    setDraft(next.draft);
+    setName(next.name);
+    setSaved(savedRef.current);
+    setSummary(summaryOf(next));
+    setFieldErrors({});
+    setStatus({ kind: 'saved', at: next.draft_updated_at });
+  }
+
+  /** Re-read everything derived from the saved draft (checks, readiness, live comparison). */
+  async function refreshChecks() {
+    const [v, r, a] = await Promise.all([
+      validationAction(agent.id, csrf),
+      readinessAction(agent.id, csrf),
+      loadAgentAction(agent.id, csrf),
+    ]);
+    if (v.ok) {
+      setIssues(v.data.issues);
+      setConnectors(v.data.connectors);
+    }
+    if (r.ok) setReadiness(r.data);
+    if (a.ok) setSummary(summaryOf(a.data));
+  }
 
   async function persist(): Promise<boolean> {
     if (!editable) return true;
@@ -118,11 +161,7 @@ export function AgentBuilder({
         savedRef.current = { draft: snap.draft, name: snap.name };
         setSaved({ draft: snap.draft, name: snap.name });
         setFieldErrors({});
-        const v = await validationAction(agent.id, csrf);
-        if (v.ok) {
-          setIssues(v.data.issues);
-          setConnectors(v.data.connectors);
-        }
+        await refreshChecks();
         const stillDirty =
           !sameDraft(latest.current.draft, snap.draft) || latest.current.name !== snap.name;
         setStatus(
@@ -138,8 +177,6 @@ export function AgentBuilder({
         for (const [k, v] of Object.entries(r.fields)) mapped[apiFieldToPath(k)] = v;
         setFieldErrors(mapped);
         setStatus({ kind: 'invalid', message: r.message });
-      } else if (r.status === 401) {
-        setStatus({ kind: 'error', message: r.message });
       } else if (r.status >= 500 || !navigator.onLine) {
         setStatus({ kind: 'offline' });
       } else {
@@ -169,22 +206,24 @@ export function AgentBuilder({
     change(setIn(latest.current.draft, path, value), latest.current.name);
 
   // Back/forward navigation can restore an older server payload: if the draft moved on since,
-  // load the latest instead of editing (and then conflicting with) a stale revision.
+  // take the latest before anyone edits (and then conflicts with) a stale revision.
   useEffect(() => {
     let cancelled = false;
-    void validationAction(agent.id, csrf).then((v) => {
-      if (cancelled || !v.ok) return;
-      if (v.data.draft_revision !== agent.draft_revision) {
-        router.refresh();
-        return;
+    void loadAgentAction(agent.id, csrf).then((a) => {
+      if (cancelled || !a.ok) return;
+      if (a.data.draft_revision !== latest.current.revision && !inflight.current) {
+        adopt(a.data);
+        void refreshChecks();
+      } else {
+        setSummary(summaryOf(a.data));
       }
-      setIssues(v.data.issues);
-      setConnectors(v.data.connectors);
     });
     return () => {
       cancelled = true;
     };
-  }, [agent.id, agent.draft_revision, csrf, router]);
+    // Runs once per agent: adopt and refreshChecks only use refs, setters and stable props.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agent.id, csrf]);
 
   useEffect(() => {
     const retry = () => void persist();
@@ -218,24 +257,35 @@ export function AgentBuilder({
     selectTab(target.id);
   };
 
-  const fix = (issue: Issue) => {
-    const target = tabForField(issue.field);
+  const fix = (field: string) => {
+    const target = tabForField(field);
     selectTab(target, false);
     window.setTimeout(() => {
       const el =
-        document.getElementById(fieldId(issue.field)) ?? document.getElementById(`panel-${target}`);
+        document.getElementById(fieldId(field)) ?? document.getElementById(`panel-${target}`);
       el?.focus();
       el?.scrollIntoView({ block: 'center' });
     }, 0);
   };
 
+  const blockers = issues.filter((i) => i.severity === 'blocker');
+  const warnings = issues.filter((i) => i.severity === 'warning');
+
   const openPublish = async () => {
+    if (previewing) return;
     setNotice(null);
-    if (!(await persist())) {
+    if (blockers.length > 0) {
+      setNotice({ ok: false, text: 'Fix the blockers listed below before publishing.' });
+      return;
+    }
+    setPreviewing(true);
+    const ok = await persist();
+    const r = ok ? await publishPreviewAction(agent.id, csrf) : null;
+    setPreviewing(false);
+    if (!ok || !r) {
       setNotice({ ok: false, text: 'Fix the save problem before publishing.' });
       return;
     }
-    const r = await publishPreviewAction(agent.id, csrf);
     if (!r.ok) {
       setNotice({ ok: false, text: r.message });
       return;
@@ -259,30 +309,48 @@ export function AgentBuilder({
       ok: true,
       text: `Version ${r.data.version_number} is live for new conversations.`,
     });
+    await refreshChecks();
     router.refresh();
   };
 
-  const reload = () => {
-    // Discard local edits; the page re-renders with the newest revision (a new builder instance).
-    savedRef.current = { draft: latest.current.draft, name: latest.current.name };
-    setSaved(savedRef.current);
-    router.refresh();
+  const reloadLatest = async () => {
+    setConfirmReload(false);
+    const a = await loadAgentAction(agent.id, csrf);
+    if (!a.ok) {
+      setNotice({ ok: false, text: a.message });
+      return;
+    }
+    adopt(a.data);
+    await refreshChecks();
   };
 
-  const blockers = issues.filter((i) => i.severity === 'blocker');
-  const warnings = issues.filter((i) => i.severity === 'warning');
+  /** After teaching: save pending edits first; then take the server draft with the new items. */
+  const afterTeach = async () => {
+    const a = await loadAgentAction(agent.id, csrf);
+    if (a.ok) {
+      adopt(a.data);
+      await refreshChecks();
+    }
+  };
+
   const panel = { draft, edit, issues, disabled: !editable, catalog };
+  const problem =
+    status.kind === 'conflict' || status.kind === 'invalid' || status.kind === 'error'
+      ? status.message
+      : status.kind === 'offline'
+        ? 'Not saved: the service could not be reached. Your edits are kept on this page and saved when the connection returns.'
+        : '';
 
   return (
     <div className="builder" ref={root}>
       <div className="builder-main">
-        {agent.lifecycle === 'archived' ? (
-          <p className="alert alert-warn" role="status">
+        {summary.lifecycle === 'archived' ? (
+          <p className="alert alert-warn">
             This agent is archived. It cannot be edited or published; versions and rehearsals are
             kept. Clone it to start again.
           </p>
         ) : !canEdit ? (
-          <p className="alert alert-info" role="status">
+          <p className="alert alert-info">
             Read-only: your role can view agents but not edit them.
           </p>
         ) : null}
@@ -324,32 +392,28 @@ export function AgentBuilder({
           className="card tab-panel"
           tabIndex={-1}
         >
-          {tab === 'identity' ? (
-            <IdentityPanel {...panel} name={name} onName={(v) => change(latest.current.draft, v)} />
-          ) : null}
-          {tab === 'conversation' ? <ConversationPanel {...panel} /> : null}
-          {tab === 'knowledge' ? (
-            <div className="stack">
-              <FactsAndRules {...panel} />
-              {editable ? <Teach agentId={agent.id} csrf={csrf} beforeApply={persist} /> : null}
-              <Documents agentId={agent.id} documents={documents} csrf={csrf} canEdit={editable} />
-            </div>
-          ) : null}
-          {tab === 'variables' ? <VariablesPanel {...panel} /> : null}
-          {tab === 'outcomes' ? <OutcomesPanel {...panel} /> : null}
-          {tab === 'actions' ? <ActionsPanel {...panel} connectors={connectors} /> : null}
-          {tab === 'settings' ? <SettingsPanel {...panel} /> : null}
+          <FieldErrors.Provider value={fieldErrors}>
+            {tab === 'identity' ? (
+              <IdentityPanel
+                {...panel}
+                name={name}
+                onName={(v) => change(latest.current.draft, v)}
+              />
+            ) : null}
+            {tab === 'conversation' ? <ConversationPanel {...panel} /> : null}
+            {tab === 'knowledge' ? <FactsAndRules {...panel} /> : null}
+            {tab === 'variables' ? <VariablesPanel {...panel} /> : null}
+            {tab === 'outcomes' ? <OutcomesPanel {...panel} /> : null}
+            {tab === 'actions' ? <ActionsPanel {...panel} connectors={connectors} /> : null}
+            {tab === 'settings' ? <SettingsPanel {...panel} /> : null}
+          </FieldErrors.Provider>
           {Object.keys(fieldErrors).length ? (
-            <div className="alert alert-danger" role="alert">
+            <div className="alert alert-danger">
               <ul className="stack">
                 {Object.entries(fieldErrors).map(([k, v]) => (
                   <li key={k}>
-                    <button
-                      type="button"
-                      className="btn-link"
-                      onClick={() => fix({ field: k } as Issue)}
-                    >
-                      {k}
+                    <button type="button" className="btn-link" onClick={() => fix(k)}>
+                      {tabLabel(tabForField(k))}
                     </button>
                     : {v}
                   </li>
@@ -357,14 +421,28 @@ export function AgentBuilder({
               </ul>
             </div>
           ) : null}
+          {/* Kept mounted so notes and suggestions survive switching tabs. */}
+          <div className="stack" hidden={tab !== 'knowledge'}>
+            {editable ? (
+              <Teach agentId={agent.id} csrf={csrf} beforeApply={persist} afterApply={afterTeach} />
+            ) : null}
+            <Documents agentId={agent.id} documents={documents} csrf={csrf} canEdit={editable} />
+          </div>
         </div>
         <div className="publish-bar" role="region" aria-label="Draft status">
-          <p className="save-status" role="status" aria-live="polite">
+          <p className="save-status">
             <SaveStatus status={status} editable={editable} />
           </p>
+          <p className="visually-hidden" role="status">
+            {problem}
+          </p>
           {status.kind === 'conflict' ? (
-            <button type="button" className="btn btn-secondary btn-small" onClick={reload}>
-              Load the latest draft
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              onClick={() => setConfirmReload(true)}
+            >
+              Discard my edits and load the latest
             </button>
           ) : null}
           {status.kind === 'offline' || status.kind === 'error' ? (
@@ -387,10 +465,12 @@ export function AgentBuilder({
           </p>
           <p className="muted">
             Live:{' '}
-            {agent.active_version
-              ? `version ${agent.active_version.version_number}`
+            {summary.active_version
+              ? `version ${summary.active_version.version_number}`
               : 'nothing published yet'}
-            {agent.has_unpublished_changes || dirty ? ' · draft has unpublished changes' : ''}
+            {summary.active_version && (summary.has_unpublished_changes || dirty)
+              ? ' · the draft has unpublished changes'
+              : ''}
           </p>
           <ul className="checklist checklist-light">
             {readiness.checklist.map((c) => (
@@ -414,15 +494,16 @@ export function AgentBuilder({
               {notice.text}
             </p>
           ) : null}
-          {canPublish && agent.lifecycle !== 'archived' ? (
+          {canPublish && summary.lifecycle !== 'archived' ? (
             <button
               type="button"
               className="btn"
               onClick={openPublish}
-              disabled={blockers.length > 0}
-              aria-disabled={blockers.length > 0}
+              aria-disabled={blockers.length > 0 || previewing}
+              aria-describedby={blockers.length > 0 ? 'issues-h' : undefined}
+              data-pending={previewing}
             >
-              Review and publish
+              {previewing ? 'Preparing preview…' : 'Review and publish'}
             </button>
           ) : null}
           <div className="row">
@@ -458,9 +539,13 @@ export function AgentBuilder({
                   {i.message}
                 </p>
                 <p className="hint">{i.fix}</p>
-                <button type="button" className="btn btn-ghost btn-small" onClick={() => fix(i)}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small"
+                  onClick={() => fix(i.field)}
+                >
                   Go to field
-                  <span className="visually-hidden">: {i.field}</span>
+                  <span className="visually-hidden"> in {tabLabel(tabForField(i.field))}</span>
                 </button>
               </li>
             ))}
@@ -492,6 +577,17 @@ export function AgentBuilder({
         {preview ? (
           <div className="stack">
             <p>{preview.effect}</p>
+            {!preview.can_publish ? (
+              <div className="alert alert-danger">
+                <span>
+                  Blocked:{' '}
+                  {preview.issues
+                    .filter((i) => i.severity === 'blocker')
+                    .map((i) => i.message)
+                    .join(' ')}
+                </span>
+              </div>
+            ) : null}
             <p className="muted">
               Deploys {formatInt(preview.deployed_facts)} approved fact(s),{' '}
               {formatInt(preview.deployed_rules)} rule(s) and{' '}
@@ -522,6 +618,31 @@ export function AgentBuilder({
         ) : null}
       </Dialog>
 
+      <Dialog
+        open={confirmReload}
+        onClose={() => setConfirmReload(false)}
+        title="Discard your edits?"
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setConfirmReload(false)}
+            >
+              Keep my edits
+            </button>
+            <button type="button" className="btn btn-danger" onClick={() => void reloadLatest()}>
+              Discard and load the latest
+            </button>
+          </>
+        }
+      >
+        <p>
+          Someone else saved this draft after you started. Loading their version replaces the edits
+          on this page that were not saved.
+        </p>
+      </Dialog>
+
       <LeaveDialog
         pending={pending}
         saving={status.kind === 'saving'}
@@ -536,19 +657,16 @@ export function AgentBuilder({
         onSave={async () => {
           const target = pending;
           window.clearTimeout(timer.current);
-          if (await persist()) {
-            cancel();
-            if (target) window.setTimeout(() => proceed(target), 0);
-          } else {
-            cancel();
-          }
+          const ok = await persist();
+          cancel();
+          if (ok && target) window.setTimeout(() => proceed(target), 0);
         }}
       />
     </div>
   );
 }
 
-function readinessTone(state: Schemas['ReadinessOut']['state']): string {
+function readinessTone(state: Readiness['state']): string {
   if (state === 'ready') return 'badge-ok';
   if (state === 'paused' || state === 'archived') return 'badge-neutral';
   return 'badge-warn';
@@ -564,7 +682,7 @@ function SaveStatus({ status, editable }: { status: Status; editable: boolean })
           <time dateTime={status.at} suppressHydrationWarning>
             {formatDateTime(status.at)}
           </time>
-          . Live conversations are not affected until you publish.
+          . Live conversations change only when you publish.
         </>
       );
     case 'unsaved':

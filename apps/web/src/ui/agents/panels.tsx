@@ -1,6 +1,6 @@
 'use client';
 
-import { newItemId, type Draft, type Issue } from '@/lib/agents';
+import { CONNECTION_LABEL, newItemId, type Draft, type Issue } from '@/lib/agents';
 import type { Schemas } from '@/server/api';
 import {
   CheckInput,
@@ -13,6 +13,10 @@ import {
 } from '@/ui/agents/fields';
 
 type Catalog = Schemas['AgentCatalogOut'];
+
+/** After removing an item its button is gone: move focus to the list's Add button. */
+const focusLater = (id: string) =>
+  window.requestAnimationFrame(() => document.getElementById(id)?.focus());
 type Locale = Draft['locales'][number];
 type Fact = Draft['facts'][number];
 type Rule = Draft['rules'][number];
@@ -135,12 +139,11 @@ export function ConversationPanel({ draft, edit, issues, disabled, catalog }: Pa
   const toggle = (code: Locale['code'], on: boolean) => {
     if (on) {
       edit(['locales'], [...draft.locales, { code, greeting: '' }]);
-    } else {
-      edit(
-        ['locales'],
-        draft.locales.filter((l) => l.code !== code),
-      );
+      return;
     }
+    const rest = draft.locales.filter((l) => l.code !== code);
+    const fallback = draft.default_locale === code && rest[0] ? rest[0].code : draft.default_locale;
+    edit([], { ...draft, locales: rest, default_locale: fallback });
   };
   return (
     <div className="stack">
@@ -299,12 +302,13 @@ export function FactsAndRules({ draft, edit, issues, disabled }: PanelProps) {
                 type="button"
                 className="btn btn-ghost btn-small"
                 disabled={disabled}
-                onClick={() =>
+                onClick={() => {
                   edit(
                     ['facts'],
                     draft.facts.filter((_, j) => j !== i),
-                  )
-                }
+                  );
+                  focusLater('add-fact');
+                }}
               >
                 Remove<span className="visually-hidden"> fact {i + 1}</span>
               </button>
@@ -312,6 +316,7 @@ export function FactsAndRules({ draft, edit, issues, disabled }: PanelProps) {
           </fieldset>
         ))}
         <button
+          id="add-fact"
           type="button"
           className="btn btn-secondary"
           disabled={disabled || draft.facts.length >= 200}
@@ -364,12 +369,13 @@ export function FactsAndRules({ draft, edit, issues, disabled }: PanelProps) {
                 type="button"
                 className="btn btn-ghost btn-small"
                 disabled={disabled}
-                onClick={() =>
+                onClick={() => {
                   edit(
                     ['rules'],
                     draft.rules.filter((_, j) => j !== i),
-                  )
-                }
+                  );
+                  focusLater('add-rule');
+                }}
               >
                 Remove<span className="visually-hidden"> rule {i + 1}</span>
               </button>
@@ -377,6 +383,7 @@ export function FactsAndRules({ draft, edit, issues, disabled }: PanelProps) {
           </fieldset>
         ))}
         <button
+          id="add-rule"
           type="button"
           className="btn btn-secondary"
           disabled={disabled || draft.rules.length >= 100}
@@ -416,7 +423,7 @@ export function VariablesPanel({ draft, edit, issues, disabled }: PanelProps) {
         Reference a variable as {'{{name}}'} in greetings, instructions, facts and rules.
       </p>
       {draft.variables.map((v, i) => (
-        <fieldset key={`${i}-${v.name}`} className="item-card">
+        <fieldset key={i} className="item-card">
           <legend>{v.name || `Variable ${i + 1}`}</legend>
           <TextInput
             path={['variables', i, 'name']}
@@ -476,18 +483,20 @@ export function VariablesPanel({ draft, edit, issues, disabled }: PanelProps) {
             type="button"
             className="btn btn-ghost btn-small"
             disabled={disabled}
-            onClick={() =>
+            onClick={() => {
               edit(
                 ['variables'],
                 draft.variables.filter((_, j) => j !== i),
-              )
-            }
+              );
+              focusLater('add-variable');
+            }}
           >
             Remove<span className="visually-hidden"> variable {v.name}</span>
           </button>
         </fieldset>
       ))}
       <button
+        id="add-variable"
         type="button"
         className="btn btn-secondary"
         disabled={disabled || draft.variables.length >= 50}
@@ -531,7 +540,7 @@ export function OutcomesPanel({ draft, edit, issues, disabled }: PanelProps) {
       </p>
       <RowProblems issues={issues} path="outcomes" />
       {draft.outcomes.map((o, i) => (
-        <fieldset key={`${i}-${o.key}`} className="item-card">
+        <fieldset key={i} className="item-card">
           <legend>{o.key || `Outcome ${i + 1}`}</legend>
           <TextInput
             path={['outcomes', i, 'key']}
@@ -600,18 +609,20 @@ export function OutcomesPanel({ draft, edit, issues, disabled }: PanelProps) {
             type="button"
             className="btn btn-ghost btn-small"
             disabled={disabled}
-            onClick={() =>
+            onClick={() => {
               edit(
                 ['outcomes'],
                 draft.outcomes.filter((_, j) => j !== i),
-              )
-            }
+              );
+              focusLater('add-outcome');
+            }}
           >
             Remove<span className="visually-hidden"> outcome {o.key}</span>
           </button>
         </fieldset>
       ))}
       <button
+        id="add-outcome"
         type="button"
         className="btn btn-secondary"
         disabled={disabled || draft.outcomes.length >= 40}
@@ -670,7 +681,8 @@ export function ActionsPanel({
               {t.description}{' '}
               {t.connector ? (
                 <span className={status === 'verified' ? 'badge badge-ok' : 'badge badge-warn'}>
-                  {t.connector}: {status}
+                  {t.connector === 'calendar' ? 'Calendar' : 'Messaging'}:{' '}
+                  {CONNECTION_LABEL[status] ?? status}
                 </span>
               ) : null}
             </p>

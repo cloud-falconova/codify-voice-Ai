@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { SCENARIO_LABEL } from '@/lib/agents';
+import { END_REASON, SCENARIO_LABEL } from '@/lib/agents';
 import { formatDateTime, formatInt, formatPaise } from '@/lib/format';
 import {
   evaluationAction,
@@ -35,6 +35,14 @@ function recognitionCtor(): RecognitionCtor | null {
   };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
+
+const SPEECH_ERROR: Record<string, string> = {
+  'not-allowed':
+    'Microphone access was blocked. Allow it in your browser settings, or type instead.',
+  'no-speech': 'No speech was heard. Try again, or type instead.',
+  'audio-capture': 'No microphone was found. Type instead.',
+  network: 'The browser could not reach its speech service. Type instead.',
+};
 
 const STATUS_LABEL: Record<string, string> = {
   simulated: 'Simulated receipt',
@@ -77,6 +85,9 @@ export function RehearsalStudio({
   // A stable box, so the unmount cleanup reads the latest recogniser without touching ref.current.
   const recognition = useRef<{ rec: Recognition | null }>({ rec: null });
   const inputId = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const endedNote = useRef<HTMLParagraphElement>(null);
+  const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     const box = recognition.current;
@@ -100,14 +111,15 @@ export function RehearsalStudio({
   };
 
   const start = async () => {
-    setBusy(true);
+    if (starting || !canRun) return;
+    setStarting(true);
     setError(null);
     const r = await startRehearsalAction(
       agentId,
       { source, versionId: source === 'version' ? versionId : null, channel, scenario },
       csrf,
     );
-    setBusy(false);
+    setStarting(false);
     if (!r.ok) {
       setError(r.message);
       return;
@@ -116,10 +128,11 @@ export function RehearsalStudio({
     setSelected(r.data.turns.at(-1)?.ordinal ?? null);
     const greeting = r.data.turns.at(-1);
     if (greeting) speak(greeting.text, greeting.locale);
+    window.setTimeout(() => input.current?.focus(), 0);
   };
 
   const send = async (text: string, interrupted = interrupt) => {
-    if (!rehearsal || busy) return;
+    if (!rehearsal || busy || !canRun) return;
     setBusy(true);
     setError(null);
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
@@ -143,6 +156,8 @@ export function RehearsalStudio({
       setSelected(agentTurn.ordinal);
       speak(agentTurn.text, agentTurn.locale);
     }
+    // Keep keyboard users in the conversation: back to the input, or to the note when it ended.
+    window.setTimeout(() => (r.data.ended ? endedNote.current : input.current)?.focus(), 0);
   };
 
   const submit = (e: FormEvent) => {
@@ -171,7 +186,8 @@ export function RehearsalStudio({
       const text = e.results[0]?.[0]?.transcript ?? '';
       if (text) void send(text, speaking || interrupt);
     };
-    rec.onerror = (e) => setSpeechNote(`Speech recognition stopped: ${e.error}.`);
+    rec.onerror = (e) =>
+      setSpeechNote(SPEECH_ERROR[e.error] ?? 'Speech recognition stopped. Type instead.');
     rec.onend = () => setListening(false);
     recognition.current.rec = rec;
     setListening(true);
@@ -294,10 +310,10 @@ export function RehearsalStudio({
           type="button"
           className="btn"
           onClick={start}
-          disabled={!canRun || busy}
-          aria-disabled={!canRun || busy}
+          aria-disabled={!canRun || starting}
+          data-pending={starting}
         >
-          {rehearsal ? 'Start again' : 'Start rehearsal'}
+          {starting ? 'Starting…' : rehearsal ? 'Start again' : 'Start rehearsal'}
         </button>
         {channel === 'voice_sim' ? (
           <p className="hint">
@@ -329,9 +345,11 @@ export function RehearsalStudio({
               ))}
             </ol>
             {ended ? (
-              <p className="alert alert-info" role="status">
-                The conversation ended ({rehearsal.turns.at(-1)?.trace.end_reason ?? 'ended'}).
-                Start again to try another path.
+              <p className="alert alert-info" role="status" ref={endedNote} tabIndex={-1}>
+                The conversation ended because{' '}
+                {END_REASON[rehearsal.turns.at(-1)?.trace.end_reason ?? ''] ??
+                  'the conversation finished'}
+                . Start again to try another path.
               </p>
             ) : (
               <form className="composer stack" onSubmit={submit} aria-label="Caller turn">
@@ -339,6 +357,7 @@ export function RehearsalStudio({
                   <label htmlFor={inputId}>What the caller says</label>
                   <input
                     id={inputId}
+                    ref={input}
                     value={said}
                     maxLength={1000}
                     autoComplete="off"
@@ -358,8 +377,8 @@ export function RehearsalStudio({
                   <button
                     type="submit"
                     className="btn"
-                    disabled={busy || !canRun}
                     aria-disabled={busy || !canRun}
+                    data-pending={busy}
                   >
                     {busy ? 'Waiting…' : said.trim() ? 'Send' : 'Send silence'}
                   </button>
@@ -367,11 +386,10 @@ export function RehearsalStudio({
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      onClick={listen}
-                      aria-pressed={listening}
-                      disabled={busy || !canRun}
+                      onClick={() => !busy && canRun && listen()}
+                      aria-disabled={busy || !canRun}
                     >
-                      {listening ? 'Listening… tap to stop' : 'Speak'}
+                      {listening ? 'Stop listening' : 'Speak'}
                     </button>
                   ) : null}
                 </div>
@@ -386,12 +404,17 @@ export function RehearsalStudio({
                       key={s.label}
                       type="button"
                       className="chip"
-                      lang={/[\u0C00-\u0C7F]/.test(s.text) ? 'te' : 'en'}
                       onClick={() => void send(s.text, false)}
-                      disabled={busy || !canRun}
-                      title={s.note}
+                      aria-disabled={busy || !canRun}
                     >
                       {s.label}
+                      <span className="visually-hidden">
+                        {': '}
+                        <span lang={/[\u0C00-\u0C7F]/.test(s.text) ? 'te' : undefined}>
+                          {s.text}
+                        </span>
+                        {` (${s.note})`}
+                      </span>
                     </button>
                   ))}
                 </div>
