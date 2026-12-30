@@ -55,6 +55,13 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 - `docs/ui/acceptance-matrix.md` and `docs/ui/visual-qa-checklist.md` (U1.1, U11).
 - Playwright on Chromium, Firefox and WebKit at phone, tablet and desktop sizes (U11).
 
+- **Status (PR #4):** implemented and green in CI. Deviations: identity tables use SQLAlchemy Core
+  `text()` with bound parameters (the Phase 1 convention) rather than ORM models; the Alembic
+  baseline port of the legacy domain tables moves to the phases that use them; OpenTelemetry tracing
+  moves to Phase 6 (JSON logs are in place); the dashboard catalog lists 29 later-phase widgets as
+  "arrives with …" with no data; the browser Back button is not intercepted by the unsaved-layout
+  guard (documented).
+
 ## Phase 3 — Agents, knowledge and rehearsal
 
 - Agent drafts with optimistic concurrency, publish validation, signed preview tokens, immutable versions, deployments, rollback, restore, archive, clone.
