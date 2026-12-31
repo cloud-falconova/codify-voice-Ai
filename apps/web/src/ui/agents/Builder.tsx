@@ -1,13 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   TABS,
   apiFieldToPath,
   fieldId,
   formatValue,
+  isTab,
   issuesForTab,
   sameDraft,
   setIn,
@@ -92,7 +93,10 @@ export function AgentBuilder({
   const root = useRef<HTMLDivElement>(null);
   const [summary, setSummary] = useState<Summary>(summaryOf(agent));
   const editable = canEdit && summary.lifecycle !== 'archived';
-  const [tab, setTab] = useState<TabId>(initialTab);
+  // The URL is the source of truth for the open tab. After Back or Forward, the page can be restored
+  // from an older server render whose initialTab no longer matches the address bar.
+  const urlTab = useSearchParams().get('tab');
+  const [tab, setTab] = useState<TabId>(isTab(urlTab) ? urlTab : initialTab);
   const [draft, setDraft] = useState<Draft>(agent.draft);
   const [name, setName] = useState(agent.name);
   const [saved, setSaved] = useState({ draft: agent.draft, name: agent.name });
