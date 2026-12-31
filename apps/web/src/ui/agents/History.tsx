@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { formatDateTime } from '@/lib/format';
+import { reach } from '@/lib/reach';
 import { restoreAction, rollbackAction, rollbackPreviewAction } from '@/server/actions/agents';
 import type { Schemas } from '@/server/api';
 import { DiffTable } from '@/ui/agents/Builder';
@@ -51,7 +52,7 @@ export function History({
     if (comparing || busy) return;
     setNotice(null);
     setComparing(v.id);
-    const r = await rollbackPreviewAction(agentId, v.id, csrf);
+    const r = await reach(() => rollbackPreviewAction(agentId, v.id, csrf));
     setComparing(null);
     if (!r.ok) {
       announce({ ok: false, text: r.message });
@@ -64,7 +65,8 @@ export function History({
   const confirmRollback = async () => {
     if (!preview?.preview_token) return;
     setBusy(true);
-    const r = await rollbackAction(agentId, preview.versionId, preview.preview_token, reason, csrf);
+    const { versionId, preview_token: token } = preview;
+    const r = await reach(() => rollbackAction(agentId, versionId, token, reason, csrf));
     setBusy(false);
     setPreview(null);
     if (!r.ok) {
@@ -84,7 +86,7 @@ export function History({
     setRestoring(null);
     setNotice(null);
     setBusy(true);
-    const r = await restoreAction(agentId, v.id, csrf);
+    const r = await reach(() => restoreAction(agentId, v.id, csrf));
     setBusy(false);
     if (!r.ok) {
       announce({ ok: false, text: r.message });

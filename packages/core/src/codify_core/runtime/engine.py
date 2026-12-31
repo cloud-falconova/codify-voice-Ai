@@ -26,17 +26,22 @@ from codify_core.runtime.testmodel import (
     Loc,
     bare_name,
     classify,
+    explicit_name,
     extract_date,
     extract_name,
     extract_time,
     format_date,
     format_time,
+    is_pause,
     list_join,
+    readback_reply,
     say,
 )
 from codify_core.runtime.tools import ToolResult
 
 MAX_TURNS = 24
+# Intents that leave a readback instead of answering it (the caller opts out, ends or asks for a person).
+_LEAVES_READBACK = frozenset({"opt_out", "bye", "human", "whatsapp"})
 Awaiting = Literal["none", "day", "time", "name", "confirm_booking", "confirm_message"]
 
 
@@ -311,13 +316,8 @@ class _Turn:
             "human": self.human,
             "deny": self.deny,
         }
-        st = self.state
         if intent in handlers:
             handlers[intent]()
-        elif intent == "confirm" and st["awaiting"] == "confirm_message":
-            self.take_message()
-        elif intent == "confirm" and st["awaiting"] == "confirm_booking":
-            self.book()
         elif intent in ("book", "availability") or self.entities_for_booking:
             self.booking_flow()
         elif intent in ("confirm", "give_name"):
@@ -459,19 +459,88 @@ class _Turn:
             self.reply("confirm_booking", date=when, time=format_time(at, self.loc), name=b.get("name", ""))
             st["awaiting"] = "confirm_booking"
 
-    def answer(self, text: str) -> None:
-        """Questions: approved facts first, then indexed documents; never invent an answer."""
+    def readback_turn(self, text: str, intent: Intent) -> None:
+        """The caller answers "Shall I book it?". Only an unambiguous yes to the slot just read back books.
+
+        A request to wait, a hedge or a question keeps the booking unconfirmed and reads it back again;
+        a changed day, time or name gets a fresh availability check and readback first.
+        """
+        st = self.state
+        b = st["booking"]
+        if not (b.get("date") and b.get("time") and b.get("name")):
+            self.booking_flow()
+            return
+        day = extract_date(text, self.cfg.now, self.cfg.snapshot["settings"]["timezone"])
+        at = extract_time(text)
+        name = explicit_name(text)
+        changed = False
+        if day and day != b.get("date"):
+            b["date"] = day
+            changed = True
+        if at and at != b.get("time"):
+            b["time"] = at
+            changed = True
+        if name and name != b.get("name"):
+            b["name"] = name
+            self.set_outcome("caller_name", name)
+            changed = True
+        if changed:
+            self.notes.append(
+                "The caller changed the booking details; they are read back again, nothing is booked."
+            )
+            self.booking_flow()
+            return
+        kind = readback_reply(text)
+        if kind == "yes":
+            self.book()
+            return
+        if kind == "no":
+            self.deny()
+            return
+        if kind == "unclear" and intent == "question":
+            self.lookup(text)
+        self.reply(
+            "hold_booking" if kind == "pause" else "confirm_again",
+            date=format_date(b.get("date", ""), self.loc),
+            time=format_time(b.get("time", ""), self.loc),
+            name=b.get("name", ""),
+        )
+        self.notes.append(
+            "The caller asked to wait; nothing is booked."
+            if kind == "pause"
+            else "The answer was not a clear yes; the slot is read back again and nothing is booked."
+        )
+
+    def message_turn(self, text: str) -> None:
+        """The caller answers "Shall I take a message?". A wait or a hedged yes asks again."""
+        kind = readback_reply(text)
+        if kind == "yes":
+            self.take_message()
+        elif kind == "no":
+            self.deny()
+        else:
+            self.reply("hold_message" if kind == "pause" else "message_again")
+            self.notes.append("Not a clear yes; no message was taken.")
+
+    def lookup(self, text: str) -> bool:
+        """Answer from approved facts, then indexed documents. False when neither has an answer."""
         approved = [f for f in self.cfg.snapshot["facts"] if f["status"] == "approved"]
         fact = match_fact(approved, text)
         if fact is not None:
             self.knowledge_trace = {"source": "fact", "id": fact["id"]}
             self.parts.append(interpolate(fact["answer"], self.cfg))
-            return
+            return True
         doc = self.knowledge.search(text)
         if doc is not None:
             self.knowledge_trace = {"source": "document", "id": doc["document_id"]}
             body = doc["text"]
             self.parts.append(body if len(body) <= 300 else body[:297] + "...")
+            return True
+        return False
+
+    def answer(self, text: str) -> None:
+        """Questions: approved facts first, then indexed documents; never invent an answer."""
+        if self.lookup(text):
             return
         question = text[:200]
         self.state["unanswered"].append(question)
@@ -510,8 +579,13 @@ class _Turn:
                 self.reply("silence")
         else:
             st["silence_count"] = 0
-            self.collect_entities(text, intent)
-            self.handle(intent, text)
+            if st["awaiting"] == "confirm_booking" and intent not in _LEAVES_READBACK:
+                self.readback_turn(text, intent)
+            elif st["awaiting"] == "confirm_message" and (intent == "confirm" or is_pause(text)):
+                self.message_turn(text)
+            else:
+                self.collect_entities(text, intent)
+                self.handle(intent, text)
         if interrupted and not self.parts:
             self.reply("interrupted")
         reply = " ".join(p for p in self.parts if p)

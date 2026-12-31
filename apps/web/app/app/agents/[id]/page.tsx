@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { CONNECTION_LABEL, isTab, LIFECYCLE_LABEL, PURPOSE_LABEL } from '@/lib/agents';
+import { connectionLabel, isTab, LIFECYCLE_LABEL, PURPOSE_LABEL } from '@/lib/agents';
 import {
   archiveAgentAction,
   cloneAgentAction,
@@ -74,6 +74,9 @@ export default async function AgentPage({
         canEdit={manager}
         canPublish={manager}
         initialTab={isTab(tab) ? tab : 'identity'}
+        simulatedKinds={
+          connections.ok ? connections.data.filter((c) => c.is_simulated).map((c) => c.kind) : []
+        }
       />
       {manager ? (
         <section className="card stack" aria-labelledby="manage-h">
@@ -84,7 +87,7 @@ export default async function AgentPage({
                 <h3>Calendar connection</h3>
                 <p className="muted">
                   {calendar.is_simulated ? 'Simulated calendar' : calendar.provider}:{' '}
-                  <strong>{CONNECTION_LABEL[calendar.status] ?? calendar.status}</strong>.{' '}
+                  <strong>{connectionLabel(calendar.status, calendar.is_simulated)}</strong>.{' '}
                   {calendar.status_reason}
                 </p>
                 <ActionForm

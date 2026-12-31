@@ -83,6 +83,11 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
   - Agent events for webhooks (`agent.published`) are emitted once the webhook engine exists
     (Phase 5); no outbox kind is written without a handler.
   - Browser speech in rehearsals uses the browser's speech APIs; live voices arrive in Phase 6.
+  - Pre-merge corrections: readback consent (a pause, hedge or changed time after "Shall I book it?" never
+    books; a changed slot is read back first); the simulated calendar is labelled as a simulator; network
+    failures in the builder, history, teach and rehearsal screens show a message instead of hanging; new tests
+    for the real-worker indexing path, the production upload refusal, browser Back in the builder, the
+    fallback-language and disclosure blockers, the wrong-password sign-in and the footer on the Agent Panel.
 
 ## Phase 4 — Calling: inbound, instant, campaigns, contacts (simulated media)
 

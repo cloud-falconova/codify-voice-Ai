@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatDateTime } from '@/lib/format';
+import { reach } from '@/lib/reach';
 import {
   applyTeachAction,
   removeDocumentAction,
@@ -190,7 +191,7 @@ export function Teach({
     if (busy || short) return;
     setBusy('reading');
     setMessage(null);
-    const r = await teachAction(agentId, value, csrf);
+    const r = await reach(() => teachAction(agentId, value, csrf));
     setBusy(null);
     if (!r.ok) {
       setMessage({ ok: false, text: r.fields?.text ?? r.message });
@@ -213,7 +214,7 @@ export function Teach({
     }
     const facts = proposal.proposal.facts.filter((f) => picked.has(f.id)).map((f) => f.id);
     const rules = proposal.proposal.rules.filter((x) => picked.has(x.id)).map((x) => x.id);
-    const r = await applyTeachAction(agentId, proposal.id, facts, rules, csrf);
+    const r = await reach(() => applyTeachAction(agentId, proposal.id, facts, rules, csrf));
     if (!r.ok) {
       setBusy(null);
       setMessage({ ok: false, text: r.message });

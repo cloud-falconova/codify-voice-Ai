@@ -16,14 +16,19 @@ import httpx
 import pytest
 import redis
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from codify_core.agents import service as agent_service
 from codify_core.db.engine import global_transaction, tenant_transaction
+from codify_core.errors import ConflictError
+from codify_core.identity.rbac import Principal
 from codify_core.identity.service import Identity
+from codify_core.knowledge import documents
 from codify_core.knowledge.documents import ready_docs, search_chunks
+from codify_core.knowledge.storage import ScanResult
 from codify_core.outbox import processing
 
 from .test_identity import (
@@ -511,7 +516,7 @@ def test_evaluation_suite_passes_and_opt_out_ends_the_rehearsal(api: TestClient)
     assert r.status_code == 201, r.text
     ev = r.json()
     assert ev["failed"] == 0, [x for x in ev["results"] if not x["passed"]]
-    assert (ev["passed"], ev["needs_review"]) == (7, 2)
+    assert (ev["passed"], ev["needs_review"]) == (9, 3)
     te = next(x for x in ev["results"] if x["id"] == "telugu_booking")
     assert all(re.search("[\u0c00-\u0c7f]", line["agent"]) for line in te["transcript"])
     assert api.get(f"/v1/agents/{a['id']}/evaluations/latest", headers=h).json()["id"] == ev["id"]
@@ -781,3 +786,75 @@ def test_dashboard_agent_widgets_show_exact_values(api: TestClient) -> None:
     assert [i["blockers"] for i in w["agent_health"]["data"]["items"]] == [2, 2]
     layout = api.get("/v1/workspace/dashboard", headers=h).json()["layout"]["items"]
     assert "agent_health" in [i["id"] for i in layout]
+
+
+def test_rehearsal_books_only_after_a_clear_fresh_yes(api: TestClient, super_engine: Engine) -> None:
+    """Regression: a pause or a changed time after the readback used to book at once."""
+    h, who = owner(api, "Readback")
+    a = make_agent(api, h)
+    reh = rehearse(api, h, a["id"])
+    script = [
+        "I want to book an appointment tomorrow at 10am",
+        "My name is Asha",
+        "సరే, ఒక్క నిమిషం ఆగండి",
+        "Okay, wait a minute",
+        "సరే, 11:30 కి",
+        "అవును",
+    ]
+    out = [turn(api, h, reh["id"], line) for line in script]
+    book = "calendar.book_appointment"
+    for i in (2, 3, 4):
+        assert not [x for x in out[i]["trace"]["actions"] if x["tool"] == book], (script[i], out[i]["reply"])
+    assert "ఇంకా ఏదీ బుక్ చేయలేదు" in out[2]["reply"] and "10:00 AM" in out[2]["reply"]
+    assert out[3]["reply"].startswith("Sure, take your time. Nothing is booked yet.")
+    assert "11:30 AM" in out[4]["reply"] and out[4]["reply"].endswith("బుక్ చేయమంటారా?")
+    assert [x["status"] for x in out[5]["trace"]["actions"] if x["tool"] == book] == ["simulated"]
+    assert out[5]["outcome"]["appointment_time"].endswith("T11:30") and "SIM-BK-0001" in out[5]["reply"]
+    with super_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT status, args FROM codify.tool_executions"
+                " WHERE org_id = :o AND context_id = :c AND tool_key = :t"
+            ),
+            {"o": who["workspace"]["id"], "c": f"reh:{reh['id']}", "t": book},
+        ).all()
+    assert [(r.status, r.args["slot"]["time"]) for r in rows] == [("simulated", "11:30")]
+
+
+class _ProductionScanner:
+    production_grade = True
+
+    def scan(self, data: bytes) -> ScanResult:
+        return "clean"
+
+
+def test_production_refuses_uploads_without_a_production_grade_scanner(
+    api: TestClient, factory: sessionmaker[Session], rc: redis.Redis, super_engine: Engine
+) -> None:
+    h, who = owner(api, "Production uploads")
+    a = make_agent(api, h)
+    secret = SecretStr("x" * 48)
+    prod = make_identity(
+        factory,
+        rc,
+        env="production",
+        database_url=SecretStr("postgresql+psycopg://unused@127.0.0.1:1/none"),
+        auth_signing_keys=secret,
+        vault_keys=secret,
+        bff_shared_secret=secret,
+    )
+    assert prod.settings.env == "production"
+    p = Principal(
+        user_id=uuid.UUID(who["user"]["id"]), org_id=uuid.UUID(who["workspace"]["id"]), role="owner"
+    )
+    agent_id = uuid.UUID(a["id"])
+    with pytest.raises(ConflictError, match="no production malware scanner is configured"):
+        documents.upload_document(prod, p, agent_id, filename="faq.txt", data=b"We accept UPI and cards.")
+    org = who["workspace"]["id"]
+    for table in ("knowledge_documents", "object_blobs", "outbox_events"):
+        n = scalar(super_engine, f"SELECT count(*) FROM codify.{table} WHERE org_id = :o", o=org)
+        assert n == 0, f"{table} must stay empty when the upload is refused"
+    doc = documents.upload_document(
+        prod, p, agent_id, filename="faq.txt", data=b"We accept UPI and cards.", scanner=_ProductionScanner()
+    )
+    assert doc["status"] == "uploaded"

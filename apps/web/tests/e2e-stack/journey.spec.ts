@@ -11,6 +11,13 @@ test('owner journey: signup, MFA, invite a teammate, API key, password reset', a
   const owner = uniqueEmail('owner');
   await signUp(page, owner, PASSWORD, 'Hyderabad Clinics');
   await accessible(page);
+  // A wrong password gets the generic message, and the email stays filled in.
+  await page.goto('/login');
+  await page.getByLabel('Work email').fill(owner);
+  await page.getByLabel('Password').fill('not the right passphrase');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByText('Email or password is incorrect.')).toBeVisible();
+  await expect(page.getByLabel('Work email')).toHaveValue(owner);
   await signIn(page, owner, PASSWORD);
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.locator('.workspace-name')).toHaveText('Hyderabad Clinics');

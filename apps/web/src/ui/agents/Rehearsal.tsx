@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { END_REASON, SCENARIO_LABEL } from '@/lib/agents';
 import { formatDateTime, formatInt, formatPaise } from '@/lib/format';
+import { reach } from '@/lib/reach';
 import {
   evaluationAction,
   rehearsalTurnAction,
@@ -114,10 +115,12 @@ export function RehearsalStudio({
     if (starting || !canRun) return;
     setStarting(true);
     setError(null);
-    const r = await startRehearsalAction(
-      agentId,
-      { source, versionId: source === 'version' ? versionId : null, channel, scenario },
-      csrf,
+    const r = await reach(() =>
+      startRehearsalAction(
+        agentId,
+        { source, versionId: source === 'version' ? versionId : null, channel, scenario },
+        csrf,
+      ),
     );
     setStarting(false);
     if (!r.ok) {
@@ -136,7 +139,8 @@ export function RehearsalStudio({
     setBusy(true);
     setError(null);
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-    const r = await rehearsalTurnAction(rehearsal.id, text, interrupted, csrf);
+    const id = rehearsal.id;
+    const r = await reach(() => rehearsalTurnAction(id, text, interrupted, csrf));
     setBusy(false);
     if (!r.ok) {
       setError(r.message);
@@ -197,7 +201,7 @@ export function RehearsalStudio({
   const runSuite = async () => {
     setEvaluating(true);
     setError(null);
-    const r = await evaluationAction(agentId, csrf);
+    const r = await reach(() => evaluationAction(agentId, csrf));
     setEvaluating(false);
     if (!r.ok) {
       setError(r.message);

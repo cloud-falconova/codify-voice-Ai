@@ -39,6 +39,10 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   await expect(page.getByRole('heading', { name: /^No blockers/ })).toBeVisible();
   await expect(page.getByText('Draft · ready to publish')).toBeVisible();
   await accessible(page);
+  // The customer Agent Panel carries the approved footer.
+  const footer = page.locator('footer.site-footer');
+  await expect(footer).toContainText('© Falconova. All rights reserved.');
+  await expect(footer).toContainText('Developed by Jay Kakarla');
 
   // An undefined variable is a blocker; the inspector jumps to the exact field.
   await page.getByRole('tab', { name: 'Conversation & languages' }).click();
@@ -70,6 +74,40 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   await expect(saveStatus(page)).toContainText('Draft saved');
   await accessible(page);
 
+  // A document is indexed by the real worker (outbox relay, Redis, Celery) before callers can use it.
+  await page.getByLabel('File', { exact: true }).setInputFiles({
+    name: 'faq.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(
+      'Parking is available in the basement for two wheelers and cars.\n\nWe accept UPI and cards.',
+    ),
+  });
+  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+  await expect(
+    page.getByText('“faq.txt” uploaded. Indexing runs in the background.'),
+  ).toBeVisible();
+  const doc = page.locator('.list li', { hasText: 'faq.txt' });
+  await expect(doc).toContainText('Ready', { timeout: 60_000 });
+  await expect(doc).toContainText('2 passage(s) indexed');
+
+  // The simulated calendar is labelled as a simulator, never as a connected provider.
+  await page.getByRole('tab', { name: 'Actions' }).click();
+  await expect(page.locator('.item-card .badge', { hasText: 'Calendar:' })).toHaveText([
+    'Calendar: simulated (rehearsals only)',
+    'Calendar: simulated (rehearsals only)',
+  ]);
+  await expect(page.getByText(/^Simulated calendar:/)).toContainText('simulated (rehearsals only)');
+  await accessible(page);
+
+  // Offline: the edit stays on the page and is saved once the connection returns.
+  await page.getByRole('tab', { name: 'Identity & modes' }).click();
+  await page.context().setOffline(true);
+  await page.getByLabel('Assistant role').fill('Front-desk assistant');
+  await expect(saveStatus(page)).toContainText('Not saved: the service could not be reached');
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(saveStatus(page)).toContainText('Draft saved');
+
   // Unsaved edits are guarded: leaving immediately asks first.
   await page.getByRole('tab', { name: 'Identity & modes' }).click();
   await page.getByLabel('Persona').fill('A calm front-desk assistant for Sunrise Clinic.');
@@ -82,6 +120,25 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   await expect(page.getByLabel('Persona')).toHaveValue(
     'A calm front-desk assistant for Sunrise Clinic.',
   );
+
+  // Browser Back with unsaved edits asks first. A one-letter name cannot be saved, so it stays unsaved.
+  const builderUrl = page.url();
+  const agentName = page.getByLabel('Agent name', { exact: true });
+  await agentName.fill('A');
+  await expect(saveStatus(page)).toContainText(
+    'Not saved: The agent name needs at least 2 characters.',
+  );
+  await page.goBack();
+  await expect(guard).toBeVisible();
+  await guard.getByRole('button', { name: 'Continue editing' }).click();
+  await expect(guard).toBeHidden();
+  await expect(agentName).toHaveValue('A');
+  await page.goBack();
+  await expect(guard).toBeVisible();
+  await guard.getByRole('button', { name: 'Discard and leave' }).click();
+  await expect(page).toHaveURL(/\/app\/agents(\/new)?$/);
+  await page.goto(builderUrl);
+  await expect(page.getByLabel('Agent name', { exact: true })).toHaveValue('Front desk');
 
   // Publish: preview with the exact changes, then confirm.
   await page.getByRole('button', { name: 'Review and publish' }).click();
@@ -102,19 +159,26 @@ test('agent journey: wizard, autosaved builder with inspector, publish, rehearse
   await expect(lastAgentReply(page)).toContainText('May I have your name for the booking?');
   await say(page, 'My name is Asha');
   await expect(lastAgentReply(page)).toContainText('Shall I book it?');
+  // Asking the agent to wait is not consent: nothing is booked and the slot is read back again.
+  await say(page, 'Okay, wait a minute');
+  await expect(lastAgentReply(page)).toContainText('Nothing is booked yet.');
+  await expect(page.locator('.trace-actions')).toHaveCount(0);
   await say(page, 'yes');
   await expect(lastAgentReply(page)).toContainText(/booked .* Reference SIM-BK-0001/);
   const trace = page.locator('.trace').first();
   await expect(trace).toContainText('calendar.book_appointment: Simulated receipt');
-  await expect(page.getByText(/never charged\): ₹0\.45 for 3 turns/)).toBeVisible();
+  await expect(page.getByText(/never charged\): ₹0\.60 for 4 turns/)).toBeVisible();
   await say(page, 'What are your opening hours?');
   await expect(lastAgentReply(page)).toContainText('We are open 9 am to 6 pm.');
   await expect(trace).toContainText(/Approved fact [0-9a-f]{8}/);
+  await say(page, 'Is parking available for cars?');
+  await expect(lastAgentReply(page)).toContainText('basement');
+  await expect(trace).toContainText(/Document [0-9a-f-]{36}/);
   await accessible(page);
 
   // Evaluation suite.
   await page.getByRole('button', { name: 'Run the evaluation suite' }).click();
-  await expect(page.getByText('7 passed · 0 failed · 2 need native review')).toBeVisible();
+  await expect(page.getByText('9 passed · 0 failed · 3 need native review')).toBeVisible();
   await accessible(page);
 
   // History: publish a second version, then roll back to the first with a reason.

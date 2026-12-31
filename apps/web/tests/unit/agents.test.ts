@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CONNECTION_LABEL,
+  connectionLabel,
+  connectionTone,
   END_REASON,
   LOCALE_NAME,
   TABS,
@@ -103,7 +105,15 @@ describe('agent builder helpers', () => {
 
   it('names sections, connections, languages and end reasons in plain words', () => {
     expect(tabLabel('settings')).toBe('Voice & settings');
-    expect(CONNECTION_LABEL.verified).toBe('connected');
+    expect(CONNECTION_LABEL.verified).toBe('verified');
+    expect(Object.values(CONNECTION_LABEL)).not.toContain('connected');
+    // A simulator is never presented as a real, verified provider (requirements N4.4).
+    expect(connectionLabel('verified', true)).toBe('simulated (rehearsals only)');
+    expect(connectionTone('verified', true)).toBe('badge-info');
+    expect(connectionLabel('revoked', true)).toBe('simulated, turned off');
+    expect(connectionLabel('verified', false)).toBe('verified');
+    expect(connectionTone('verified', false)).toBe('badge-ok');
+    expect(connectionTone('unconfigured', false)).toBe('badge-warn');
     expect(CONNECTION_LABEL.unconfigured).toBe('not set up');
     expect(LOCALE_NAME['te-IN']).toBe('Telugu');
     expect(END_REASON.caller_opt_out).toBe('the caller asked not to be called again');
@@ -114,5 +124,15 @@ describe('agent builder helpers', () => {
     for (const path of ['/app/agents', '/app/agents/new', '/app/agents/x/rehearse']) {
       expect(NAV.filter((n) => isActive(path, n.href)).map((n) => n.href)).toEqual(['/app/agents']);
     }
+  });
+});
+
+describe('reach', () => {
+  it('turns a request that never arrives into an ordinary failure', async () => {
+    const { reach, UNREACHABLE } = await import('../../src/lib/reach');
+    const failed = await reach<number>(() => Promise.reject(new TypeError('Failed to fetch')));
+    expect(failed).toEqual({ ok: false, status: 0, code: 'unreachable', message: UNREACHABLE });
+    const ok = await reach<number>(() => Promise.resolve({ ok: true as const, data: 1 }));
+    expect(ok).toEqual({ ok: true, data: 1 });
   });
 });

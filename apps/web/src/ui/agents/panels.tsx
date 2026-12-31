@@ -1,6 +1,6 @@
 'use client';
 
-import { CONNECTION_LABEL, newItemId, type Draft, type Issue } from '@/lib/agents';
+import { connectionLabel, connectionTone, newItemId, type Draft, type Issue } from '@/lib/agents';
 import type { Schemas } from '@/server/api';
 import {
   CheckInput,
@@ -661,7 +661,8 @@ export function ActionsPanel({
   disabled,
   catalog,
   connectors,
-}: PanelProps & { connectors: Record<string, string> }) {
+  simulated,
+}: PanelProps & { connectors: Record<string, string>; simulated: readonly string[] }) {
   return (
     <div className="stack">
       <p className="hint">
@@ -680,9 +681,11 @@ export function ActionsPanel({
             <p className="hint">
               {t.description}{' '}
               {t.connector ? (
-                <span className={status === 'verified' ? 'badge badge-ok' : 'badge badge-warn'}>
+                <span
+                  className={`badge ${connectionTone(status, simulated.includes(t.connector))}`}
+                >
                   {t.connector === 'calendar' ? 'Calendar' : 'Messaging'}:{' '}
-                  {CONNECTION_LABEL[status] ?? status}
+                  {connectionLabel(status, simulated.includes(t.connector))}
                 </span>
               ) : null}
             </p>

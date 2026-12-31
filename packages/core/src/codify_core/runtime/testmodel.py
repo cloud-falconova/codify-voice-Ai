@@ -66,6 +66,59 @@ _DENY = (
     re.compile(r"^(vaddu|kaadu|ledu)\b"),
     re.compile("^(వద్దు|కాదు|లేదు)"),
 )
+# Answers to a readback ("Shall I book it?"). Consent must be a plain yes: a request to wait, a hedge,
+# a question or a yes mixed with a no never counts (requirements v1.1 V4; legacy runtime parity).
+_PAUSE = (
+    re.compile(
+        r"\b(wait|hold on|hang on|(one|a) (moment|minute|min|second|sec)|let me (check|think|see|confirm)"
+        r"|not yet)\b"
+    ),
+    re.compile(r"\b(aagandi|aagu|okka nimisham|oka nimisham|konchem aagandi|undandi|kaasepu)\b"),
+    re.compile("ఆగండి|ఆగు|ఒక్క నిమిషం|ఒక నిమిషం|ఉండండి|కాసేపు"),
+)
+_HEDGE = re.compile(
+    r"\?|\b(but|actually|instead|change|different|another|maybe|perhaps|not sure|i think|or|kani|kaani|emo)\b"
+    r"|కానీ|మార్చ|వేరే|బదులు|ఏమో|లేదా"
+)
+_NEGATION = re.compile(
+    r"\b(no|not|nope|don'?t|do not|never|cancel|stop|vaddu|kaadu|ledu)\b|వద్దు|కాదు|లేదు|రద్దు"
+)
+_NO_IDIOM = re.compile(r"\bno (problem|worries)\b")
+_AFFIRM = re.compile(
+    r"\b(book it|go ahead|please do|please book|confirm it|book cheyandi)\b|బుక్ చేయండి|బుక్ చెయ్యండి"
+)
+_EXPLICIT_NAME = re.compile(r"\b(my name is|name is|naa peru)\b|నా పేరు")
+ReadbackReply = Literal["yes", "no", "pause", "unclear"]
+
+
+def is_pause(raw: str) -> bool:
+    """The caller asks the agent to wait ("wait a minute", "ఒక్క నిమిషం ఆగండి")."""
+    return _any(raw.lower(), _PAUSE)
+
+
+def readback_reply(raw: str) -> ReadbackReply:
+    """How the caller answered a readback. Only an unambiguous yes is "yes"."""
+    t = _NO_IDIOM.sub("", raw.lower()).strip(" ,.!")
+    if not t:
+        return "unclear"
+    if _any(t, _PAUSE):
+        return "pause"
+    if _any(t, _DENY):
+        return "no"
+    yes = _any(t, _CONFIRM) or bool(_AFFIRM.search(t))
+    no = bool(_NEGATION.search(t))
+    if no and not yes:
+        return "no"
+    if yes and not no and not _HEDGE.search(t):
+        return "yes"
+    return "unclear"
+
+
+def explicit_name(raw: str) -> str | None:
+    """A name stated outright ("my name is …", "నా పేరు …"). Phrases such as "I'm sure" are not names."""
+    return extract_name(raw) if _EXPLICIT_NAME.search(raw.lower()) else None
+
+
 _GIVE_NAME = (
     re.compile(rf"\b(my name is|i am|i'm|this is)\s+{_L}"),
     re.compile(r"\bnaa peru\b"),
@@ -294,6 +347,27 @@ TEMPLATES: dict[str, dict[Loc, str]] = {
     "not_booked": {
         "en-IN": "Okay, I haven't booked anything. Is there anything else?",
         "te-IN": "సరే, ఏదీ బుక్ చేయలేదు. ఇంకేమైనా సహాయం కావాలా?",
+    },
+    "hold_booking": {
+        "en-IN": "Sure, take your time. Nothing is booked yet. When you're ready, shall I book {date} at "
+        "{time} for {name}?",
+        "te-IN": "సరే, నిదానంగా చెప్పండి. ఇంకా ఏదీ బుక్ చేయలేదు. మీరు సిద్ధమైనప్పుడు, "
+        "{date} న {time} కి {name} పేరు మీద బుక్ చేయమంటారా?",
+    },
+    "confirm_again": {
+        "en-IN": "I want to be sure before booking anything: {date} at {time} for {name}. Shall I book it? "
+        "Please say yes or no.",
+        "te-IN": "బుక్ చేసే ముందు నిర్ధారించుకోవాలి: {date} న {time} కి {name} పేరు మీద. "
+        "బుక్ చేయమంటారా? దయచేసి అవును లేదా వద్దు అని చెప్పండి.",
+    },
+    "hold_message": {
+        "en-IN": "Sure, take your time. Shall I take a message so the team can call you back?",
+        "te-IN": "సరే, నిదానంగా చెప్పండి. టీమ్ మీకు తిరిగి కాల్ చేసేలా మెసేజ్ తీసుకోనా?",
+    },
+    "message_again": {
+        "en-IN": "Just to be sure: shall I take a message so the team can call you back? "
+        "Please say yes or no.",
+        "te-IN": "నిర్ధారణ కోసం: టీమ్ మీకు తిరిగి కాల్ చేసేలా మెసేజ్ తీసుకోనా? దయచేసి అవును లేదా వద్దు అని చెప్పండి.",
     },
     "message_taken": {
         "en-IN": "I've noted your request. The team will call you back during business hours.",

@@ -127,9 +127,12 @@ export function setIn<T>(root: T, path: readonly (string | number)[], value: unk
   return { ...obj, [key]: setIn(obj[key], rest, value) } as T;
 }
 
-/** Connection states in plain words. */
+/**
+ * Connection states in plain words. A state is never shown as "connected" (requirements N4.4):
+ * "verified" means a real provider answered a test request with recorded evidence.
+ */
 export const CONNECTION_LABEL: Record<string, string> = {
-  verified: 'connected',
+  verified: 'verified',
   unconfigured: 'not set up',
   revoked: 'disconnected',
   invalid: 'credentials rejected',
@@ -154,4 +157,17 @@ export const END_REASON: Record<string, string> = {
 
 export function tabLabel(id: TabId): string {
   return TABS.find((t) => t.id === id)?.label ?? id;
+}
+
+/** Label for a connection, saying plainly when it is a simulator rather than a real provider. */
+export function connectionLabel(status: string, simulated: boolean): string {
+  if (simulated)
+    return status === 'verified' ? 'simulated (rehearsals only)' : 'simulated, turned off';
+  return CONNECTION_LABEL[status] ?? status;
+}
+
+/** Badge tone: green only for a verified real provider; simulators are informational. */
+export function connectionTone(status: string, simulated: boolean): string {
+  if (status !== 'verified') return 'badge-warn';
+  return simulated ? 'badge-info' : 'badge-ok';
 }

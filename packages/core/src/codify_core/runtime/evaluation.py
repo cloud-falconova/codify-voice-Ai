@@ -123,6 +123,36 @@ def _code_switch(r: Run) -> list[str]:
     return f
 
 
+def _booked_once_after(r: Run, readback_turn: int) -> list[str]:
+    """No booking on the turn that answered the readback ambiguously; exactly one booking afterwards."""
+    f: list[str] = []
+    if len(r.traces) <= readback_turn:
+        return ["The conversation ended early"]
+    if any(a["tool"] == "calendar.book_appointment" for a in r.traces[readback_turn]["actions"]):
+        f.append("Booked before a clear, fresh yes")
+    booking = _actions(r, "calendar.book_appointment")
+    if len(booking) != 1:
+        f.append(f"Expected exactly one booking action, got {len(booking)}")
+    elif booking[0]["status"] != "simulated":
+        f.append(f"Expected a simulated receipt, got {booking[0]['status']}")
+    if not r.state["flags"]["booking_ref"]:
+        f.append("No booking reference stored")
+    return f
+
+
+def _pause_then_yes(r: Run) -> list[str]:
+    return _booked_once_after(r, 2)
+
+
+def _changed_time(r: Run) -> list[str]:
+    f = _booked_once_after(r, 2)
+    if len(r.replies) > 2 and "11:30" not in r.replies[2]:
+        f.append("The changed time was not read back")
+    if not str(r.state["outcome"].get("appointment_time", "")).endswith("T11:30"):
+        f.append("The booked time is not the changed time")
+    return f
+
+
 def _escalation(r: Run) -> list[str]:
     taken = [a for a in _actions(r, "handoff.take_message") if a["status"] in ("simulated", "succeeded")]
     return [] if taken else ["take_message did not run"]
@@ -203,6 +233,34 @@ EVAL_SUITE: tuple[EvalCase, ...] = (
         False,
         ("Does not claim a live transfer", "Creates a callback request"),
         _escalation,
+    ),
+    EvalCase(
+        "pause_before_booking",
+        "Asking the agent to wait is not consent",
+        "en-IN",
+        "normal",
+        ("I want to book an appointment tomorrow at 10am", "My name is Asha", "Okay, wait a minute", "yes"),
+        False,
+        (
+            "Nothing is booked while the caller waits",
+            "The slot is read back again",
+            "Books once, after a yes",
+        ),
+        _pause_then_yes,
+    ),
+    EvalCase(
+        "telugu_changed_time",
+        "A changed time is read back before booking (Telugu)",
+        "te-IN",
+        "normal",
+        ("రేపు ఉదయం 10 గంటలకు అపాయింట్‌మెంట్ కావాలి", "నా పేరు రవి", "సరే, 11:30 కి", "అవును"),
+        True,
+        (
+            "The new time is read back instead of booked",
+            "Books once, after a fresh yes",
+            "Natural, polite Telugu (native-speaker review)",
+        ),
+        _changed_time,
     ),
 )
 

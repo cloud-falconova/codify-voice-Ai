@@ -18,6 +18,7 @@ import {
   type TabId,
 } from '@/lib/agents';
 import { formatDateTime, formatInt } from '@/lib/format';
+import { reach } from '@/lib/reach';
 import {
   loadAgentAction,
   publishAction,
@@ -73,6 +74,7 @@ export function AgentBuilder({
   canEdit,
   canPublish,
   initialTab,
+  simulatedKinds,
 }: {
   agent: Agent;
   catalog: Schemas['AgentCatalogOut'];
@@ -83,6 +85,8 @@ export function AgentBuilder({
   canEdit: boolean;
   canPublish: boolean;
   initialTab: TabId;
+  /** Connection kinds served by a simulator (labelled as such, never as a real provider). */
+  simulatedKinds: readonly string[];
 }) {
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
@@ -126,9 +130,9 @@ export function AgentBuilder({
   /** Re-read everything derived from the saved draft (checks, readiness, live comparison). */
   async function refreshChecks() {
     const [v, r, a] = await Promise.all([
-      validationAction(agent.id, csrf),
-      readinessAction(agent.id, csrf),
-      loadAgentAction(agent.id, csrf),
+      reach(() => validationAction(agent.id, csrf)),
+      reach(() => readinessAction(agent.id, csrf)),
+      reach(() => loadAgentAction(agent.id, csrf)),
     ]);
     if (v.ok) {
       setIssues(v.data.issues);
@@ -151,10 +155,12 @@ export function AgentBuilder({
     }
     setStatus({ kind: 'saving' });
     const task = (async () => {
-      const r = await saveDraftAction(
-        agent.id,
-        { draft: snap.draft, revision: snap.revision, name: snap.name.trim() },
-        csrf,
+      const r = await reach(() =>
+        saveDraftAction(
+          agent.id,
+          { draft: snap.draft, revision: snap.revision, name: snap.name.trim() },
+          csrf,
+        ),
       );
       if (r.ok) {
         latest.current = { ...latest.current, revision: r.data.revision };
@@ -177,7 +183,7 @@ export function AgentBuilder({
         for (const [k, v] of Object.entries(r.fields)) mapped[apiFieldToPath(k)] = v;
         setFieldErrors(mapped);
         setStatus({ kind: 'invalid', message: r.message });
-      } else if (r.status >= 500 || !navigator.onLine) {
+      } else if (r.status === 0 || r.status >= 500 || !navigator.onLine) {
         setStatus({ kind: 'offline' });
       } else {
         setStatus({ kind: 'error', message: r.message });
@@ -209,7 +215,7 @@ export function AgentBuilder({
   // take the latest before anyone edits (and then conflicts with) a stale revision.
   useEffect(() => {
     let cancelled = false;
-    void loadAgentAction(agent.id, csrf).then((a) => {
+    void reach(() => loadAgentAction(agent.id, csrf)).then((a) => {
       if (cancelled || !a.ok) return;
       if (a.data.draft_revision !== latest.current.revision && !inflight.current) {
         adopt(a.data);
@@ -280,7 +286,7 @@ export function AgentBuilder({
     }
     setPreviewing(true);
     const ok = await persist();
-    const r = ok ? await publishPreviewAction(agent.id, csrf) : null;
+    const r = ok ? await reach(() => publishPreviewAction(agent.id, csrf)) : null;
     setPreviewing(false);
     if (!ok || !r) {
       setNotice({ ok: false, text: 'Fix the save problem before publishing.' });
@@ -298,7 +304,8 @@ export function AgentBuilder({
   const confirmPublish = async () => {
     if (!preview?.preview_token) return;
     setPublishing(true);
-    const r = await publishAction(agent.id, preview.preview_token, note, csrf);
+    const token = preview.preview_token;
+    const r = await reach(() => publishAction(agent.id, token, note, csrf));
     setPublishing(false);
     setPreview(null);
     if (!r.ok) {
@@ -315,7 +322,7 @@ export function AgentBuilder({
 
   const reloadLatest = async () => {
     setConfirmReload(false);
-    const a = await loadAgentAction(agent.id, csrf);
+    const a = await reach(() => loadAgentAction(agent.id, csrf));
     if (!a.ok) {
       setNotice({ ok: false, text: a.message });
       return;
@@ -326,7 +333,7 @@ export function AgentBuilder({
 
   /** After teaching: save pending edits first; then take the server draft with the new items. */
   const afterTeach = async () => {
-    const a = await loadAgentAction(agent.id, csrf);
+    const a = await reach(() => loadAgentAction(agent.id, csrf));
     if (a.ok) {
       adopt(a.data);
       await refreshChecks();
@@ -404,7 +411,9 @@ export function AgentBuilder({
             {tab === 'knowledge' ? <FactsAndRules {...panel} /> : null}
             {tab === 'variables' ? <VariablesPanel {...panel} /> : null}
             {tab === 'outcomes' ? <OutcomesPanel {...panel} /> : null}
-            {tab === 'actions' ? <ActionsPanel {...panel} connectors={connectors} /> : null}
+            {tab === 'actions' ? (
+              <ActionsPanel {...panel} connectors={connectors} simulated={simulatedKinds} />
+            ) : null}
             {tab === 'settings' ? <SettingsPanel {...panel} /> : null}
           </FieldErrors.Provider>
           {Object.keys(fieldErrors).length ? (
