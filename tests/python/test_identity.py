@@ -12,12 +12,11 @@ import logging
 import os
 import uuid
 from collections.abc import Iterator
-from typing import Any, cast
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import redis
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import Engine, text
@@ -648,17 +647,17 @@ def test_cross_tenant_route_matrix_returns_404_for_every_foreign_id(
         ("DELETE", f"/v1/workspace/api-keys/{a_key['id']}", None),
         ("POST", "/v1/auth/switch", {"org_id": a_org}),
     ]
-    templated = {
-        (m, getattr(r, "path", ""))
-        for r in cast(FastAPI, client.app).routes
-        for m in getattr(r, "methods", set())
-        if "{" in getattr(r, "path", "")
-    }
+    # Enumerated from the OpenAPI document, which lists every route the app serves.
+    paths: dict[str, dict[str, Any]] = client.get("/v1/openapi.json").json()["paths"]
+    templated = {(method.upper(), path) for path, ops in paths.items() for method in ops if "{" in path}
+    assert templated, "no templated routes found"
     covered = {(m, p) for m, p, _ in matrix}
     # Path parameters that are not resource ids (a fixed enum scoped to the caller) cannot name another
     # tenant's data; their isolation is tested in test_preferences_are_isolated_per_user_and_workspace.
     not_ids = {"/v1/workspace/preferences/{key}"}
-    templated = {(m, p) for m, p in templated if p not in not_ids}
+    # Agent, knowledge and rehearsal routes have their own matrix in test_agents.py.
+    phase3 = ("/v1/agents", "/v1/rehearsals")
+    templated = {(m, p) for m, p in templated if p not in not_ids and not p.startswith(phase3)}
     for method, path in templated:
         assert any(m == method and p.startswith(path.split("{", 1)[0]) for m, p in covered), (
             f"{method} {path} is missing from the cross-tenant matrix"

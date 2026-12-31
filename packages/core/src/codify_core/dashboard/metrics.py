@@ -8,6 +8,7 @@ transaction, so a dashboard is a consistent snapshot.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from codify_core.agents import service as agent_service
 from codify_core.dashboard.catalog import CATALOG, DEFAULT_LAYOUT, WidgetDef
 from codify_core.db.engine import tenant_transaction
 from codify_core.identity.rbac import Principal, can
@@ -252,8 +254,28 @@ def _readiness(s: Session, p: Principal) -> dict[str, Any]:
 Compute = Callable[[Session, Principal], dict[str, Any]]
 
 
+def _agent_widgets() -> dict[str, Compute]:
+    """The three agent widgets share one pass over the workspace's agents per snapshot."""
+    cache: dict[uuid.UUID, dict[str, Any]] = {}
+
+    def figures(s: Session, p: Principal) -> dict[str, Any]:
+        if p.org_id not in cache:
+            cache[p.org_id] = agent_service.dashboard_figures(s, p.org_id)
+        return cache[p.org_id]
+
+    return {
+        "agents_published": lambda s, p: {"value": figures(s, p)["live"]},
+        "agents_draft": lambda s, p: {"value": figures(s, p)["unpublished"]},
+        "agent_health": lambda s, p: {
+            "items": figures(s, p)["health"],
+            "denominator": figures(s, p)["total"],
+        },
+    }
+
+
 def _computers(now: datetime) -> dict[str, Compute]:
     return {
+        **_agent_widgets(),
         "workspace_readiness": _readiness,
         "members_total": _members_total,
         "members_by_role": _members_by_role,

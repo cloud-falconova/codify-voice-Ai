@@ -1,7 +1,8 @@
 """FastAPI application factory.
 
 Cross-cutting middleware (request ids, security headers, consistent error envelope, body size
-limit, API-key request log), liveness/readiness, and the identity routers (Phase 2).
+limit, API-key request log), liveness/readiness, the identity routers (Phase 2) and the agent,
+knowledge and rehearsal routers (Phase 3).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from codify_api.routes import account, auth, workspace
+from codify_api.routes import account, agents, auth, workspace
 from codify_core.config import Settings, get_settings
 from codify_core.db.engine import runtime_engine
 from codify_core.errors import DomainError
@@ -73,7 +74,15 @@ def create_app(  # noqa: PLR0915 - the factory wires every cross-cutting concern
         identity = Identity(settings, sessionmaker(db, expire_on_commit=False), limiter, rclient)
     idn: Identity = identity
     app.state.identity = idn
-    for r in (auth.router, account.router, workspace.router, workspace.invitations_router):
+    for r in (
+        auth.router,
+        account.router,
+        workspace.router,
+        workspace.invitations_router,
+        agents.connections_router,
+        agents.router,
+        agents.rehearsal_router,
+    ):
         app.include_router(r)
 
     @app.middleware("http")

@@ -38,7 +38,6 @@ class WidgetDef:
         return self.available_in is None
 
 
-P3 = "Agents (phase 3)"
 P4 = "Calling and campaigns (phase 4)"
 P5 = "Results and billing (phase 5)"
 P6 = "Media layer (phase 6)"
@@ -173,35 +172,43 @@ CATALOG: tuple[WidgetDef, ...] = (
         measurement="Members without two-step verification, keys expiring within 14 days, "
         "invitations expiring within 48 hours. Each alert is shown only to people who can act on it.",
     ),
-    # ---- catalog entries whose data arrives in later phases (v1.1 U5.4 items 1-29)
+    # ---- agents (phase 3)
     WidgetDef(
         "agents_published",
         "Published agents",
         "agents",
-        "Agents live on at least one channel.",
+        "Agents with a published version that are not paused or archived.",
         "kpi",
         "agent.read",
-        available_in=P3,
+        measurement="Agents whose newest deployment points at a published version and that are not paused. "
+        "Until calling arrives, published versions answer rehearsals only.",
+        drill_href="/app/agents?status=live",
     ),
     WidgetDef(
         "agents_draft",
-        "Draft agents",
+        "Unpublished changes",
         "agents",
-        "Agents with unpublished changes.",
+        "Agents whose draft differs from what is published, or that were never published.",
         "kpi",
         "agent.read",
-        available_in=P3,
+        measurement="Compares what the draft would deploy (approved facts and rules only) with the live "
+        "version. Archived agents are not counted.",
+        drill_href="/app/agents",
     ),
     WidgetDef(
         "agent_health",
         "Agent health",
         "agents",
-        "Readiness blockers and warnings per agent.",
+        "Publish blockers and warnings for each agent, worst first.",
         "list",
         "agent.read",
         "m",
-        available_in=P3,
+        measurement="The same checks that run before publishing, against current connections. Shows up to "
+        "8 agents; archived agents are excluded.",
+        denominator="agents (not archived)",
+        drill_href="/app/agents",
     ),
+    # ---- catalog entries whose data arrives in later phases (v1.1 U5.4 items 1-29)
     WidgetDef(
         "calls_active",
         "Active calls",
@@ -461,6 +468,9 @@ DEFAULT_LAYOUT: dict[str, list[tuple[str, Size]]] = {
         ("recent_activity", "m"),
         ("api_error_rate_7d", "s"),
         ("my_sessions", "s"),
+        ("agents_published", "s"),
+        ("agents_draft", "s"),
+        ("agent_health", "m"),
     ],
     "member": [
         ("workspace_readiness", "l"),
@@ -468,5 +478,7 @@ DEFAULT_LAYOUT: dict[str, list[tuple[str, Size]]] = {
         ("my_sessions", "s"),
         ("members_by_role", "m"),
         ("operational_alerts", "m"),
+        ("agents_published", "s"),
+        ("agent_health", "m"),
     ],
 }

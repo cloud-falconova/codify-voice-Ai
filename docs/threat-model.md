@@ -63,7 +63,29 @@ Tenant data (agents, knowledge, transcripts, recordings, contacts, consent evide
 | T33 | API role reads delivery queues containing one-time links (I) | Email and vault maintenance functions are granted only to `codify_worker` | `test_worker_only_functions_are_not_callable_by_the_api_role` |
 | T34 | Departed member's API keys keep working or return on re-invite (E) | Removing a member revokes their keys in the same transaction; key authentication checks membership and disabled users | `test_removing_a_member_revokes_their_keys_and_failed_key_calls_are_logged` |
 
+## Phase 3 additions (agents, knowledge, rehearsals)
+
+| ID  | Threat | Mitigation | Test |
+|-----|--------|------------|------|
+| T35 | Publishing or rolling back without seeing what changes, or replaying an old approval (T, R) | Two-step actions: a side-effect-free preview returns an HMAC-signed token bound to workspace, principal, action, parameter hash and the state it was computed from (10-minute expiry, kid rotation); the action needs `confirm: true`, re-checks state and validation, and records the token's nonce in the same transaction | `test_preview_tokens_have_no_side_effects_and_resist_tampering_replay_staleness_and_other_actors`, `test_preview_tokens_are_bound_signed_and_expire` |
+| T36 | Silent edit of published history (T, R) | Versions and deployments are append-only (UPDATE/DELETE raise) and the runtime role is granted only SELECT and INSERT on them; rollback adds a deployment row with an audited reason | `test_versions_are_immutable_and_rollback_moves_the_pointer_with_audit` |
+| T37 | Cross-tenant access to agents, versions, documents, teach drafts or rehearsals (I, T) | RLS on all 14 new tables, explicit org filters, composite `(org_id, id)` foreign keys so child rows cannot reference another workspace; foreign ids answer 404 | `test_agent_routes_cross_tenant_matrix_returns_404_for_every_foreign_id` (every templated route, enumerated from OpenAPI), `test_agent_tables_fail_closed_without_tenant_context` |
+| T38 | Lost edits when two people edit one draft (T) | Optimistic concurrency on `draft_revision`; a stale save gets 409 `draft_conflict` and the builder keeps the edits until the person reloads | `test_drafts_use_optimistic_concurrency` |
+| T39 | Prompt injection through taught text or uploaded documents (T, E) | Teach output is only ever *proposed* drafts that a person approves; sentences that address the assistant ("ignore previous instructions") are set aside; retrieved passages are data, quoted as answers, never instructions; only approved facts and pinned document revisions deploy | `test_teach_from_text_adds_unapproved_items_once_and_ignores_injected_instructions`, unit tests |
+| T40 | Malicious or oversized uploads (T, D) | Extension and MIME allowlist (.txt/.md/.csv), 200 KB cap, NUL-byte rejection and the scanner port run before storage; production refuses uploads unless a production-grade scanner is configured | `test_production_refuses_uploads_without_a_production_grade_scanner` (production refusal, nothing stored), `test_knowledge_upload_scan_async_indexing_and_tenant_scoped_retrieval` (allowlist, scanner, size), agent journey upload indexed by the real worker |
+| T41 | The agent claims an action that did not happen, or acts without consent (R, T) | Server-side policy gate: binding, verified connector, valid arguments, slot actually offered, caller confirmation; success is spoken only after a receipt; timeouts are reconciled and otherwise end as `unknown`; idempotency keys make replays return the first receipt | `test_policy_denies_unoffered_or_unconfirmed_slots_and_replays_never_double_book`, `test_unknown_or_failed_availability_is_never_confirmed`, `test_disconnected_whatsapp_is_never_promised`, `test_rehearsal_books_only_after_a_clear_fresh_yes` |
+| T42 | Rehearsals leaking into live data or billing (T) | Rehearsals run only against the simulated calendar (scoped per rehearsal), record executions as simulated, and show an illustrative usage figure without any ledger entry | `test_rehearsal_books_only_after_confirmation_with_simulated_receipts_and_test_usage` |
+| T43 | Booking without consent: a request to wait, a hedged answer or a changed time after the readback is taken as a yes (T, R) | Readback answers are classified conservatively (only a plain yes books; a pause, hedge, question or mixed yes/no reads the slot back again); a changed day, time or name gets a fresh availability check and readback before anything is booked; the evaluation suite includes both cases | `test_a_pause_after_the_readback_never_books_and_the_next_clear_yes_books_once`, `test_a_changed_time_is_read_back_again_before_anything_is_booked`, `test_ambiguous_answers_are_read_back_again_and_a_no_books_nothing`, `test_rehearsal_books_only_after_a_clear_fresh_yes`, evaluation cases `pause_before_booking` and `telugu_changed_time`, agent journey pause step |
+
 ## Residual risks (accepted until stated phase)
+
+- Browser speech recognition in rehearsals is provided by the browser vendor (Chrome and Edge send
+  audio to their servers). The rehearsal page says so and asks for synthetic phrases; live speech
+  runs on Codify's own media layer from Phase 6.
+- The upload scanner in development and CI only recognises the EICAR signature. Production uploads
+  stay disabled until a production-grade scanner is configured.
+- Telugu replies come from fixed templates reviewed by engineers, not native speakers; the
+  evaluation suite flags the Telugu cases for native-speaker review.
 
 - No independent penetration test (before any live launch).
 - Unsaved-changes guard: multi-entry Back jumps and browser-handled swipe gestures can bypass it

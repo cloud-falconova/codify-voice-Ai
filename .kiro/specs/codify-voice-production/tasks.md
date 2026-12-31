@@ -69,6 +69,25 @@ Legend: **Exit** = what must be green before merge. **Parity** = which existing 
 - Runtime: deterministic test model ported; tool policy gate and receipts; evaluation suite.
 - Web: agents list, wizard, 7-tab builder with autosave, readiness inspector, history/diff, rehearsal with traces and browser speech.
 - **Parity:** `agents.test.ts`, `runtime.test.ts`, unit domain tests, E2E walkthrough steps 1–7.
+- **Status (PR #5, stacked on #4):** implemented; CI results are recorded in the PR. Deviations:
+  - Object storage is a port. The adapter used in development, CI and small deployments keeps files
+    in Postgres (`object_blobs`, RLS, 200 KB cap) because no object store image or credentials are
+    available; an S3-compatible adapter implements the same port when storage is provisioned.
+  - The malware scanner is a port with a development-only EICAR check; production refuses uploads
+    until a production-grade scanner is configured.
+  - Agent lifecycle is `draft → active ⇄ paused → archived`; the legacy `validated`/`published`
+    states were display-only and are derived from validation and deployments instead.
+  - Autosaved draft edits are not written to the audit trail (`draft_updated_by` records the
+    editor); publish, rollback, restore, pause, archive, clone, teach and document changes are.
+  - Rehearsal usage is an illustrative test rate shown on screen; no ledger exists until Phase 5.
+  - Agent events for webhooks (`agent.published`) are emitted once the webhook engine exists
+    (Phase 5); no outbox kind is written without a handler.
+  - Browser speech in rehearsals uses the browser's speech APIs; live voices arrive in Phase 6.
+  - Pre-merge corrections: readback consent (a pause, hedge or changed time after "Shall I book it?" never
+    books; a changed slot is read back first); the simulated calendar is labelled as a simulator; network
+    failures in the builder, history, teach and rehearsal screens show a message instead of hanging; new tests
+    for the real-worker indexing path, the production upload refusal, browser Back in the builder, the
+    fallback-language and disclosure blockers, the wrong-password sign-in and the footer on the Agent Panel.
 
 ## Phase 4 — Calling: inbound, instant, campaigns, contacts (simulated media)
 

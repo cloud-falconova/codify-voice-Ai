@@ -17,6 +17,12 @@ export const NAV: readonly NavItem[] = [
     keywords: 'dashboard home widgets command center',
   },
   {
+    href: '/app/agents',
+    label: 'Agents',
+    icon: 'bot',
+    keywords: 'agent builder draft publish rehearse knowledge voice assistant',
+  },
+  {
     href: '/app/members',
     label: 'Members',
     icon: 'members',

@@ -12,7 +12,9 @@ failed save, dirty, conflict, confirmation, canceled, duplicate.
 Test files: `S` = `apps/web/tests/e2e/smoke.spec.ts` (Chromium desktop 1440, laptop 1280, tablet 768,
 Pixel 7, small 360, Firefox 1280, WebKit iPhone 13; no API), `J` = `tests/e2e-stack/journey.spec.ts`,
 `D` = `tests/e2e-stack/dashboard.spec.ts` (full compose stack), `P` = `tests/python/test_identity.py`
-(API against Postgres/Redis), `U` = `tests/unit/*.test.ts`.
+(API against Postgres/Redis), `U` = `tests/unit/*.test.ts`. Phase 3: `A` =
+`tests/e2e-stack/agents.spec.ts` (full stack), `PA` = `tests/python/test_agents.py` (API) and
+`tests/python/test_agents_units.py` (domain and runtime).
 
 ## Public and authentication
 
@@ -39,7 +41,7 @@ Pixel 7, small 360, Firefox 1280, WebKit iPhone 13; no API), `J` = `tests/e2e-st
 | Breadcrumbs, document titles | Links | current page marked | — | D: titles |
 | Loading boundary (`app/app/loading.tsx`) | — | skeleton sized like the widget grid; shell stays | — | visual review |
 | Error boundary (`app/app/error.tsx`) | Try again, go to overview | error with reference digest | — | manual fault injection (planned automated) |
-| Footer | — | approved copy only ("© Falconova. All rights reserved.", "Developed by Jay Kakarla") | — | S: exact text on public, auth and not-found pages; D: workspace pages; U: brand constants |
+| Footer | — | approved copy only ("© Falconova. All rights reserved.", "Developed by Jay Kakarla") | — | S: exact text on public, auth and not-found pages; A: agent builder page (customer Agent Panel); U: brand constants |
 
 ## `/app` — Overview (dashboard command center)
 
@@ -63,9 +65,25 @@ Widget definitions (data source, permission, measurement, time range, denominato
 | `/app/developers` | Create key form (scopes, consent attestation, expiry), key list | Create (token shown once), rotate (old secret dead at once), revoke | owners/admins only, calls scope needs attestation, replay hides token | `/v1/workspace/api-keys*` | J, D, P |
 | `/app/security` | Two-step setup (key reveal, activate, recovery codes), disable, regenerate, sessions list, sign out everywhere | Start setup, Turn on, Turn off, new codes, sign out a session | on/off, invalid code, rate limited, current device badge | `/v1/me/mfa/*`, `/v1/me/sessions*`, `/v1/auth/logout-all` | J, P |
 
+## `/app/agents` — agents, builder, history, rehearsal (Phase 3)
+
+| Route | Components | Interactions | States | API | Tests |
+|---|---|---|---|---|---|
+| `/app/agents` | Filter chips (current, published, never published, paused, archived), name search, agents table (status, live version, blockers/warnings, languages, last edited) | Filter, search, open, New agent | empty workspace (create first agent), no matches, API error, read-only roles (no New agent) | `GET /v1/agents` | A: empty state, list after publish; PA: tenant isolation, archived excluded by default |
+| `/app/agents/new` | Three-step wizard: purpose (campaign disabled, Phase 4), languages (Telugu/English evaluated, planned flagged), names | Create draft (idempotency key per form) | field errors preserved, owners/admins only | `GET /v1/agents/catalog`, `POST /v1/agents` | A; PA: campaign refused, RBAC |
+| `/app/agents/{id}` | 7 tabs (Identity & modes, Conversation & languages, Knowledge, Variables, Outcomes, Actions, Voice & settings), readiness inspector, save-status bar, publish dialog, manage card (calendar connection, pause/resume, clone, archive with exact name) | Edit (autosave 1.2 s after the last change), arrow keys between tabs, Go to field from any issue, Review and publish, Load the latest draft, Try saving again | saved, unsaved, saving, conflict (409, edits kept until reload), invalid (field errors), offline (kept, retried when back online), read-only role, archived; blockers counted per tab | `GET/PUT /v1/agents/{id}[/draft]`, `/validation`, `/readiness`, `/publish/preview`, `/publish`, `/pause`, `/archive`, `/clone`, `/v1/workspace/connections/calendar` | A: blocker → Go to field → fixed, autosave, guard on leave (link, and browser Back with Continue editing / Discard and leave), offline edit kept and saved when back online, simulated calendar labelled "simulated (rehearsals only)", preview and publish; PA: optimistic concurrency, preview tokens, RBAC, archive name |
+| Knowledge tab | Facts and rules with Approve / Move back to draft / Remove, Teach from text (suggestions with checkboxes, set-aside instructions), document upload and list (status, re-index, remove) | Add, approve, suggest, add selected, upload, re-index, remove | only approved items deploy; indexing status refreshes every 3 s; scanner and allowlist errors | `/v1/agents/{id}/teach*`, `/documents*` | A: approve fact; A: upload indexed by the real worker (Ready, 2 passages) and answered in a rehearsal with its document source; PA: teach once, injected instructions set aside, upload allowlist, scanner, size, production refusal without a production-grade scanner, async indexing, tenant-scoped search |
+| `/app/agents/{id}/history` | Versions (live badge, publisher, source revision, documents, note), deployments timeline, rollback dialog with diff and reason | Compare and roll back, Restore to draft | nothing published, rollback blocked by current connections, stale preview | `/versions*`, `/deployments`, `/rollback/preview`, `/rollback`, `/restore` | A: v2 then roll back to v1 with reason; PA: append-only versions, pointer moves, audit reason, draft untouched |
+| `/app/agents/{id}/rehearse` | Setup (draft or version, calendar scenario, text or simulated voice), transcript, composer with sample lines and "caller interrupts", trace panel (intent, language, knowledge source, actions with receipts, end reason, processing time), outcome, illustrative usage, evaluation suite with per-case transcripts | Start, send, speak (browser speech recognition where available), select a reply to see its trace, run the suite | simulated badge, ended conversation, speech unavailable or no Telugu voice notes, viewer read-only | `/rehearsals`, `/v1/rehearsals/{id}/turns`, `/evaluations*` | A: booking after confirmation with SIM receipt, fact answer, "Okay, wait a minute" after the readback books nothing, suite 9 passed with 3 for native review; PA: timeout → unknown, error → failed, WhatsApp never promised, opt-out ends, usage never charged, a pause or ambiguous answer never books, a changed time is read back before booking |
+| Overview widgets | Published agents, Unpublished changes, Agent health (worst first) | Drill to the agents list or an agent | no agents (create link), exact counts | `GET /v1/workspace/dashboard` | A: values after publish; PA: exact counts, blockers after disconnecting the calendar |
+
+Browser speech: replies are spoken with the browser's own voices and recognition uses the browser's
+service where available (Chrome and Edge send audio to their vendor; Firefox has no recognition).
+The page says so and asks for synthetic test phrases. Live voices arrive with the media layer.
+
 ## Not yet built (claimed by later phases; no UI exists, no data is shown)
 
-Agents and builder, rehearsal, knowledge, actions, outcomes, voice (phase 3); inbound, instant,
+Inbound, instant,
 campaigns, contacts (phase 4); conversations, leads, performance, billing, webhooks, settings,
 support (phase 5); public marketing site (phase 5b); platform admin, finance, notifications,
 model routing, operations agent, integrations (phases 8–12). The dashboard catalog lists their
